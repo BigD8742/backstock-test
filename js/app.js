@@ -1,5 +1,5 @@
-import { supabaseApi } from './api.js?v=24';   // raise v here, on the next line and in index.html with every update
-import { preparePage } from './photos.js?v=24';
+import { supabaseApi } from './api.js?v=25';   // raise v here, on the next line and in index.html with every update
+import { preparePage } from './photos.js?v=25';
 
 const cfg = window.BSM_CONFIG;
 const $ = (s, el = document) => el.querySelector(s);
@@ -18,6 +18,7 @@ const ICONS = {
   edit: '<circle cx="14" cy="14" r="8.500"/><path d="M20.500 20.500L28 28"/>',
   ed: '<rect x="6" y="11" width="20" height="15" rx="4"/><path d="M16 11V6M12.500 17.500v1.500M19.500 17.500v1.500M12.500 22.500h7M3 16.500v4M29 16.500v4"/><circle cx="16" cy="4.500" r="1.500"/>',
   sheet: '<path d="M7 3h13l5 5v21H7z"/><path d="M20 3v5h5M11 14h10M11 19h10M11 24h6"/>',
+  request: '<path d="M2 8h16v14H2zM18 13h6l6 5v4H18"/><circle cx="8" cy="23.500" r="2.500"/><circle cx="24" cy="23.500" r="2.500"/>',
   camera: '<path d="M4 10h6l2-4h8l2 4h6v16H4z"/><circle cx="16" cy="17.500" r="5"/>',
   home: '<path d="M4 15L16 5l12 10M7 13v14h18V13M13 27v-8h6v8"/>',
   onhand: '<path d="M5 9l11-5 11 5v14l-11 5-11-5zM5 9l11 5 11-5M16 14v14"/>',
@@ -138,14 +139,16 @@ function signIn(message) {
 const readLabels = () => api.read('special_labels', 'order=name').catch(e => { if (e.status === 404) return null; throw e; });
 // false until the database has setup file 0006
 const hasSheets = () => api.read('scan_batches_now', 'limit=1').then(() => true, e => { if (e.status === 404) return false; throw e; });
+// false until the database has setup file 0007
+const hasRequests = () => api.read('bin_requests_now', 'limit=1').then(() => true, e => { if (e.status === 404) return false; throw e; });
 async function enter() {
   if (!api.signedIn()) return signIn();
   try {
     const [person] = await api.read('staff', `user_id=eq.${api.userId()}`);
     if (!person || !person.active) { await api.signOut(); return signIn('This login is not on the active staff list. Ask the owner to add you.'); }
-    const [locations, colors, subcategories, labels, sheets] = await Promise.all([
-      api.read('locations', 'order=sort'), api.read('label_colors', 'order=sort'), api.read('subcategories', 'order=sort'), readLabels(), hasSheets()]);
-    me = person; lists = { locations, colors, subcategories, labels, sheets };
+    const [locations, colors, subcategories, labels, sheets, requests] = await Promise.all([
+      api.read('locations', 'order=sort'), api.read('label_colors', 'order=sort'), api.read('subcategories', 'order=sort'), readLabels(), hasSheets(), hasRequests()]);
+    me = person; lists = { locations, colors, subcategories, labels, sheets, requests };
     home();
   } catch (e) {
     if (e.signedOut) return signIn(e.message);
@@ -159,7 +162,7 @@ async function enter() {
 // ---------------------------------------------------------------- home
 const WHAT = { filled: 'New', moved: 'Moved', emptied: 'Emptied', disposed: 'Thrown out', edited: 'Edited', counted: 'Counted' };
 // A bar that opens and closes a list. Each phone remembers its own choice; closed to start with.
-const LATEST = 'bsm-latest-open', FINISHED = 'bsm-finished-open', SAVED = 'bsm-saved-open', folds = {};
+const LATEST = 'bsm-latest-open', FINISHED = 'bsm-finished-open', SAVED = 'bsm-saved-open', CLOSED = 'bsm-closed-open', folds = {};
 const isOpen = key => { try { folds[key] ??= localStorage.getItem(key) === '1'; } catch { /* private mode */ } return !!folds[key]; };
 const foldBar = (id, title, box) => `<button type="button" class="fold" id="${id}" aria-controls="${box}"><b>${title}</b><span></span></button><div id="${box}" class="folded"></div>`;
 function wireFold(id, box, key, draw) {
@@ -182,11 +185,13 @@ function home() {
     <div class="tiles">${[['new', 'New bin', 'A full bin, ready to log'], ['move', 'Move bins', 'To or from storage'],
       ['empty', 'Empty bin', 'To the floor or tossed'], ['edit', 'Look up / Edit', 'Find or fix a bin']].map(([k, t, d]) =>
       `<button data-go="${k}">${icon(k)}<b>${t}</b><small>${d}</small></button>`).join('')}</div>
+    ${lists.requests ? `<div class="rows one"><button data-go="requests">${icon('request')}<span><b>Bin requests</b><small id="waiting">Ask for bins, or send some to storage</small></span></button></div>` : ''}
     ${lists.sheets ? `<div class="rows one"><button data-go="sheets">${icon('sheet')}<span><b>Paper sheets</b><small>Check a written sheet and save it</small></span></button></div>` : ''}
     ${foldBar('latest', 'Latest changes', 'recent')}
     <div class="ed">${icon('ed')}<span><b>Ask Ed</b><small>Your inventory assistant. He moves in once counts and reports are done.</small></span></div>`, false);
-  const go = { new: newBin, move: moveBins, empty: emptyBin, edit: editBin, sheets: sheetsHome };
+  const go = { new: newBin, move: moveBins, empty: emptyBin, edit: editBin, sheets: sheetsHome, requests: requestsHome };
   document.querySelectorAll('[data-go]').forEach(b => { b.onclick = () => go[b.dataset.go](); });
+  waitingRequests();
   wireFold('latest', 'recent', LATEST, () => { $('#recent').innerHTML = '<p class="muted">Loading…</p>'; latestChanges(at); });
 }
 async function latestChanges(at) {
@@ -862,6 +867,165 @@ function moveBins(no, note = '') {
     });
     if (at === screenNo) draw();
   };
+}
+
+// ---------------------------------------------------------------- bin requests
+// Staff say what is needed; whoever is at storage picks the actual bins. The app points out the oldest ones and never ticks
+// them itself, so only bins someone really moved get moved in the app.
+const TO_STORE = 'to_store', ASK_WAY = { to_store: 'Bring to the store', to_storage: 'Take to storage' };
+const askTitle = r => esc(r.subcategory || (r.season ? `${r.season} bins` : r.asked_bins.length ? `Bin ${r.asked_bins.join(', ')}` : r.direction === TO_STORE ? 'See the note' : 'Make room'));
+const askWant = r => [r.how_many ? plural(r.how_many, 'bin') : '', (r.subcategory || r.season) && r.asked_bins.length ? `asked for ${r.asked_bins.join(', ')}` : ''].filter(Boolean).map(esc).join(' · ');
+const askLines = r => `${askWant(r) ? `<small>${askWant(r)}</small>` : ''}${r.note ? `<small>“${esc(r.note)}”</small>` : ''}<small>${esc(r.requested_name)} · ${storeDate(r.requested_at)}${
+  r.changed_initials ? ` · changed by ${esc(r.changed_initials)}` : ''}</small>${r.moved_bins.length && r.status === 'pending' ? `<em class="going">${plural(r.moved_bins.length, 'bin')} moved so far</em>` : ''}`;
+
+// The number waiting, on the Home screen. Looked up again when someone comes back to the app.
+async function waitingRequests() {
+  const at = screenNo, box = $('#waiting');
+  if (!box) return;
+  try {
+    const n = (await api.read('bin_requests_now', 'status=eq.pending')).length;
+    if (at === screenNo) box.innerHTML = n ? `<em class="going">${n} waiting</em>` : 'Ask for bins, or send some to storage';
+  } catch (e) { if (e.signedOut) showProblem(e); }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && me) waitingRequests(); });
+
+async function requestsHome(note = '') {
+  section = 'home';
+  const at = start('Bin requests', `${note}<button class="go" id="ask">Ask for bins to be moved</button><div id="problem"></div><div id="open"><p class="muted">Loading…</p></div>
+    ${foldBar('closed', 'Done and cancelled', 'closedlist')}`);
+  $('#ask').onclick = () => askForBins();
+  wireFold('closed', 'closedlist', CLOSED, async () => {
+    $('#closedlist').innerHTML = '<p class="muted">Loading…</p>';
+    try {
+      const rows = await api.read('bin_requests_now', 'status=neq.pending&order=closed_at.desc&limit=20');
+      if (at !== screenNo || !isOpen(CLOSED)) return;
+      $('#closedlist').innerHTML = rows.length ? `<ul class="list">${rows.map(r => `<li><span><b>${askTitle(r)}</b><small>${ASK_WAY[r.direction]}</small>${askLines(r)}<small>${
+        r.moved_bins.length ? `Moved: ${r.moved_bins.map(esc).join(', ')}` : r.status === 'done' ? 'No bins listed' : ''}</small></span>
+        <small>${r.status === 'done' ? 'Done' : 'Cancelled'}<br>${storeDate(r.closed_at)}<br>${esc(r.closed_initials)}</small></li>`).join('')}</ul>` : '<p class="muted">Nothing yet.</p>';
+    } catch (e) { if (at === screenNo || e.signedOut) showProblem(e, $('#closedlist')); }
+  });
+  try {
+    const rows = await api.read('bin_requests_now', 'status=eq.pending&order=requested_at');
+    if (at !== screenNo) return;
+    $('#open').innerHTML = rows.length ? Object.entries(ASK_WAY).map(([way, title]) => {
+      const mine = rows.filter(r => r.direction === way);
+      return mine.length ? `<h2>${title}</h2><div class="rows">${mine.map(r => `<button data-req="${r.id}">${icon(way === TO_STORE ? 'BR' : 'O1')}<span><b>${askTitle(r)}</b>${askLines(r)}</span></button>`).join('')}</div>` : '';
+    }).join('') : '<p class="note good" style="margin-top:18px">Nothing is waiting.</p>';
+    document.querySelectorAll('[data-req]').forEach(b => { b.onclick = () => openRequest(b.dataset.req); });
+  } catch (e) { if (at === screenNo || e.signedOut) { $('#open').innerHTML = ''; showProblem(e); } }
+}
+
+function askForBins(r = null) {
+  const seasons = [...new Set(lists.subcategories.filter(s => s.active).map(s => s.season))], was = r?.subcategory_id ? `${r.subcategory_id}` : r?.season ? `season:${r.season}` : '';
+  const back = () => r ? openRequest(r.id) : requestsHome();
+  const at = start(r ? 'Change request' : 'New request', `${radios('way', 'What do you need?', Object.entries(ASK_WAY).map(([value, text]) => ({ value, text })), r?.direction)}
+    <div class="field"><label for="what">Which bins?</label><select id="what"><option value="">No certain kind</option>
+      <optgroup label="A whole season">${seasons.map(s => `<option value="season:${esc(s)}"${was === `season:${s}` ? ' selected' : ''}>All ${esc(s)}</option>`).join('')}</optgroup>${
+      seasons.map(se => `<optgroup label="${esc(se)}">${lists.subcategories.filter(s => s.season === se && (s.active || `${s.id}` === was)).map(s =>
+        `<option value="${s.id}"${`${s.id}` === was ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}</optgroup>`).join('')}</select><div id="have" class="muted"></div></div>
+    <div class="field"><label for="many">How many bins? (if it matters)</label><input id="many" inputmode="numeric" maxlength="2" autocomplete="off" value="${r?.how_many ?? ''}"></div>
+    <div class="field"><label for="certain">Certain bin numbers (if you know them)</label><input id="certain" inputmode="numeric" autocomplete="off" placeholder="412 527" value="${esc(r?.asked_bins.join(' '))}"></div>
+    <div class="field"><label for="why">Note (optional)</label><input id="why" maxlength="200" autocomplete="off" placeholder="Denim section is low" value="${esc(r?.note)}"></div>
+    <div id="problem"></div><button class="go" id="save">${r ? 'Save changes' : 'Send request'}</button>`);
+  setBack(back);
+  let typed = false, bins = null;
+  main.oninput = () => { if (at === screenNo) typed = true; };
+  unsaved = () => typed;
+  $('#many').oninput = ev => { ev.target.value = ev.target.value.replace(/\D/g, ''); };
+  // the iPhone number pad has no space or comma, so the spaces are put in here
+  $('#certain').oninput = ev => { ev.target.value = ev.target.value.replace(/\D/g, '').replace(/(\d{3})(?=\d)/g, '$1 '); };
+  const have = () => {
+    const v = $('#what').value;
+    if (!v || !bins) { $('#have').textContent = ''; return; }
+    const some = bins.filter(b => v.startsWith('season:') ? b.season === v.slice(7) : `${b.subcategory_id}` === v);
+    $('#have').textContent = some.length ? `Full bins now: ${lists.locations.map(l => [l.name, some.filter(b => b.location_code === l.code).length]).filter(x => x[1]).map(([n, c]) => `${n} ${c}`).join(' · ')}` : 'The app shows no full bins of this.';
+  };
+  $('#what').onchange = have;
+  api.read('bins_now', 'status=eq.Active').then(x => { if (at === screenNo) { bins = x; have(); } }, () => {});   // only a help line
+  $('#save').onclick = ev => busy(ev.currentTarget, async () => {
+    const v = $('#what').value, certain = $('#certain').value.split(' ').filter(Boolean);
+    if (!picked('way')) throw new Error('Pick bring to the store or take to storage.');
+    if (certain.some(n => n.length !== 3)) throw new Error('Each bin number needs 3 digits.');
+    await api.run('save_request', { p_direction: picked('way'), p_subcategory_id: v && !v.startsWith('season:') ? Number(v) : null, p_season: v.startsWith('season:') ? v.slice(7) : null,
+      p_how_many: Number($('#many').value) || null, p_bins: certain, p_note: $('#why').value, p_id: r?.id ?? null });
+    toast(r ? 'Request changed' : 'Request sent');
+    if (at === screenNo) back();
+  });
+}
+
+async function openRequest(id) {
+  const at = start('Bin request', '<div id="problem"></div><p class="muted" id="wait">Loading…</p>');
+  setBack(requestsHome);
+  let r, all;
+  try { [[r], all] = await Promise.all([api.read('bin_requests_now', `id=eq.${id}`), api.read('bins_now', 'status=eq.Active&order=packed_on,bin_no')]); }
+  catch (e) { if (at === screenNo || e.signedOut) { $('#wait')?.remove(); showProblem(e); } return; }
+  if (at !== screenNo) return;
+  if (r?.status !== 'pending') return requestsHome(`<p class="note warn">That request was already ${r?.status === 'cancelled' ? 'cancelled' : 'done'}${r?.closed_initials ? ` by ${esc(r.closed_initials)}` : ''}.</p>`);
+  const toStore = r.direction === TO_STORE, storage = new Set(lists.locations.filter(l => l.is_storage).map(l => l.code)), asked = n => r.asked_bins.includes(n);
+  const kind = b => r.subcategory_id ? b.subcategory_id === r.subcategory_id : r.season ? b.season === r.season : !toStore && !r.asked_bins.length;
+  // On the wrong side already = nothing to move. Oldest comes to the store first; going to storage, the newest leave first so the oldest stay handy.
+  const fits = all.filter(b => storage.has(b.location_code) === toStore && b.location_code && (asked(b.bin_no) || kind(b)));
+  if (!toStore) fits.reverse();
+  fits.sort((a, b) => asked(b.bin_no) - asked(a.bin_no) || (toStore ? b.first_out - a.first_out : a.first_out - b.first_out));
+  const from = lists.locations.filter(l => fits.some(b => b.location_code === l.code)), ticked = new Set(), short = n => n.replace('Offsite Storage', 'Offsite');
+  const left = r.how_many ? Math.max(r.how_many - r.moved_bins.length, 0) : 0;
+  let more = false;
+  main.innerHTML = `<div class="card"><strong>${askTitle(r)}</strong><br><b>${ASK_WAY[r.direction]}</b><div class="reqlines">${askLines(r)}</div>${r.moved_bins.length ? `<small class="muted">Moved: ${r.moved_bins.map(esc).join(', ')}</small>` : ''}</div>
+    <h2>Which bins did you move?</h2><p class="muted">${toStore ? 'First Out and oldest bins are first.' : 'Newest bins are first, so the oldest stay at the store.'} Tick what you really moved. Any bin is fine.</p>
+    ${from.length > 1 ? radios('from', 'Show bins in', [{ value: '', text: 'All' }, ...from.map(l => ({ value: l.code, text: short(l.name) }))], '') : ''}
+    <div id="fits"></div><div class="field"><label for="bin">Add another bin #</label><input id="bin" class="binno" inputmode="numeric" maxlength="3" autocomplete="off" placeholder="000"></div><div id="addproblem"></div>
+    ${radios('to', 'Where did they go?', lists.locations.filter(l => l.active && l.is_storage !== toStore).map(l => ({ value: l.code, text: short(l.name) })), toStore ? 'BR' : null)}${dateField('Date moved')}
+    <div id="problem"></div><button class="go" id="finish"></button>${button('part', '')}
+    <h2>Or</h2>${button('change', 'Change this request')}${button('already', 'Already taken care of')}${button('cancel', 'Cancel this request')}`;
+  unsaved = () => ticked.size > 0;
+  const draw = () => {
+    const place = picked('from'), show = fits.filter(b => !place || b.location_code === place || ticked.has(b.bin_no)), first = more ? show : show.filter((b, i) => i < 10 || ticked.has(b.bin_no));
+    let hint = left;
+    $('#fits').innerHTML = show.length ? `<ul class="list">${first.map(b => `<li><label class="check"><input type="checkbox" data-tick="${esc(b.bin_no)}"${ticked.has(b.bin_no) ? ' checked' : ''}><span><b>${esc(b.bin_no)}</b> ${what(b)}<small>${
+      esc(b.location)}${b.status === 'Active' ? ` · packed ${showDate(b.packed_on)}` : ''}</small>${asked(b.bin_no) ? '<em class="ok">Asked for</em>' : !b.added && hint-- > 0 ? '<em class="going">Suggested</em>' : ''}</span></label></li>`).join('')}</ul>${
+      first.length < show.length ? button('more', `Show all ${show.length}`) : ''}<br>` : `<p class="note warn">The app shows no bins like this ${toStore ? 'in storage' : 'at the store'}. You can still type a bin number.</p>`;
+    document.querySelectorAll('[data-tick]').forEach(c => { c.onchange = () => { ticked[c.checked ? 'add' : 'delete'](c.dataset.tick); names(); }; });
+    if ($('#more')) $('#more').onclick = () => { more = true; draw(); };
+    names();
+  };
+  const names = () => {
+    if ([$('#finish'), $('#part')].some(b => b.textContent === 'Saving…')) return;
+    const n = ticked.size, t = n ? plural(n, 'bin') : 'bins';
+    $('#finish').textContent = `Move ${t} and finish`; $('#part').textContent = `Move ${t}, more to come`;
+    $('#finish').disabled = $('#part').disabled = !n;
+  };
+  document.querySelectorAll('input[name=from]').forEach(x => { x.onchange = draw; });
+  $('#bin').oninput = async ev => {
+    const n = ev.target.value = ev.target.value.replace(/\D/g, ''), box = $('#addproblem');
+    box.innerHTML = '';
+    if (n.length < 3) return;
+    ev.target.value = '';
+    try {
+      if (!fits.some(b => b.bin_no === n)) {
+        const b = await findBin(n);
+        if (at !== screenNo) return;
+        if (!b) throw new Error(`Bin ${n} is not in the app yet. Check the number, or add it with New bin first.`);
+        if (b.status === 'Disposed') throw new Error(`Bin ${n} was thrown out.`);
+        if (storage.has(b.location_code) !== toStore) throw new Error(`The app already has bin ${n} in ${b.location || 'no location'}.`);
+        if (!fits.some(x => x.bin_no === n)) fits.unshift({ ...b, added: true });
+      }
+      ticked.add(n); draw(); toast(`Bin ${n} ticked`);
+    } catch (e) { if (at === screenNo || e.signedOut) showProblem(e, box); }
+  };
+  const save = (btn, done) => busy(btn, async () => {
+    const n = ticked.size, to = picked('to');
+    if (!to) throw new Error('Please pick where the bins went.');
+    const late = await api.run('do_request', { p_id: r.id, p_bins: [...ticked], p_to: to, p_on: $('#date').value || null, p_done: done });
+    toast(`${plural(n, 'bin')} moved${done ? ', request done' : ''}`);
+    if (at === screenNo) requestsHome(lateNote('Moved', late || []));
+  });
+  $('#finish').onclick = ev => save(ev.currentTarget, true);
+  $('#part').onclick = ev => save(ev.currentTarget, false);
+  $('#change').onclick = () => leave(() => askForBins(r));
+  const close = (btn, sure, action, args, said) => { if (confirm(sure)) busy(btn, async () => { await api.run(action, args); toast(said); if (at === screenNo) requestsHome(); }); };
+  $('#already').onclick = ev => close(ev.currentTarget, 'Clear this request without moving any bins in the app?', 'do_request', { p_id: r.id, p_bins: [], p_to: null, p_on: null, p_done: true }, 'Request done');
+  $('#cancel').onclick = ev => close(ev.currentTarget, 'Cancel this request?', 'cancel_request', { p_id: r.id }, 'Request cancelled');
+  draw();
 }
 
 // ---------------------------------------------------------------- empty bin

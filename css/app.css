@@ -60,6 +60,9 @@ em.miss { background: #fbe3de; color: #7d1a11; } em.ok { background: #d5e8e4; co
 /* Paper sheets */
 .rows.one { margin-top: 12px; }
 .ic.sheet { background: #74496b; }
+.ic.request { background: #3b628a; }
+.reqlines small { display: block; color: var(--muted); font-size: 15px; }
+ul.list .check { flex: 1; } ul.list .check span { font-weight: 400; }
 .ask p { margin: 12px 0 4px; }
 .ask .plain { min-height: 52px; padding: 8px 12px; font-size: 17px; line-height: 1.25; }
 .ask .pair { margin-top: 10px; }
