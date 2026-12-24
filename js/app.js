@@ -1,4 +1,4 @@
-import { supabaseApi } from './api.js?v=8';   // raise v here and in index.html with every update
+import { supabaseApi } from './api.js?v=9';   // raise v here and in index.html with every update
 
 const cfg = window.BSM_CONFIG;
 const $ = (s, el = document) => el.querySelector(s);
@@ -16,6 +16,7 @@ const ICONS = {
   empty: `<path d="${BIN}"/><path d="M16 9V2.500M13 5.200l3-3 3 3"/>`,
   edit: '<circle cx="14" cy="14" r="8.500"/><path d="M20.500 20.500L28 28"/>',
   ed: '<rect x="6" y="11" width="20" height="15" rx="4"/><path d="M16 11V6M12.500 17.500v1.500M19.500 17.500v1.500M12.500 22.500h7M3 16.500v4M29 16.500v4"/><circle cx="16" cy="4.500" r="1.500"/>',
+  home: '<path d="M4 15L16 5l12 10M7 13v14h18V13M13 27v-8h6v8"/>',
   onhand: '<path d="M5 9l11-5 11 5v14l-11 5-11-5zM5 9l11 5 11-5M16 14v14"/>',
   summary: '<path d="M5 27h22M9 27V17M16 27V6M23 27V12"/>',
   checklist: '<path d="M5 8l2.500 2.500L12 6M5 20l2.500 2.500L12 18M17 9h10M17 21h10"/>',
@@ -28,6 +29,7 @@ const icon = kind => `<span class="ic ${kind}" aria-hidden="true"><svg viewBox="
 const KIND_ICON = { filled: 'new', moved: 'move', emptied: 'empty', disposed: 'empty', edited: 'edit', counted: 'edit' };
 
 let api, me, lists;
+let section = 'home', unsaved = null;   // unsaved(): true when leaving this screen would lose something typed in
 let screenNo = 0;   // so a slow answer never draws over a screen the person has already left
 
 // The store's own date, whatever the phone's clock is set to
@@ -40,13 +42,28 @@ function toast(text) {
   clearTimeout(toast.timer); toast.timer = setTimeout(() => t.classList.remove('show'), 3500);
 }
 function header(title, back) {
-  top_.innerHTML = back ? `<button id="back">‹ Back</button><h1>${esc(title)}</h1><span style="width:64px"></span>`
+  top_.innerHTML = back ? `<button id="back">‹ Back</button><h1>${esc(title)}</h1><span class="gap"></span>`
     : `<h1>${me ? '<img class="mark" src="mark.png?v=1" alt="">' : ''}${esc(title)}</h1>${me ? `<button id="account" aria-label="Account and settings">${esc(me.initials)}</button>` : ''}`;
-  if (back) $('#back').onclick = home;
+  if (back) setBack(home);
   else if (me) $('#account').onclick = account;
 }
+// Every way off a screen goes through here, so a stray tap can't lose what was typed
+function leave(go) {
+  if (unsaved?.() && !confirm('Leave without saving?')) return;
+  $('#toast').classList.remove('show');   // so an old message can't cover a button on the next screen
+  go();
+}
+const setBack = go => { $('#back').onclick = () => leave(go); };
+// The bar at the bottom of every screen once signed in
+const TABS = [['home', 'Home', 'home'], ['count', 'Count', 'checklist'], ['reports', 'Reports', 'summary']];
+function bottomBar() {
+  const nav = $('#nav'), go = { home, count: countHome, reports: reportsHome };
+  nav.hidden = !me;
+  nav.innerHTML = TABS.map(([k, t, i]) => `<button data-tab="${k}"${k === section ? ' aria-current="page"' : ''}><svg viewBox="0 0 32 32" aria-hidden="true">${ICONS[i]}</svg>${t}</button>`).join('');
+  nav.querySelectorAll('button').forEach(b => { b.onclick = () => leave(go[b.dataset.tab]); });
+}
 function start(title, html, back = true) {
-  screenNo++; header(title, back); main.innerHTML = html; scrollTo(0, 0);
+  screenNo++; unsaved = null; bottomBar(); header(title, back); main.innerHTML = html; scrollTo(0, 0);
   return screenNo;
 }
 const LOGO = '<img class="logo" src="logo.png?v=1" width="720" height="293" alt="Style Encore">';
@@ -102,22 +119,16 @@ async function enter() {
 }
 
 // ---------------------------------------------------------------- home
-const TABS = [['daily', 'Daily'], ['count', 'Count'], ['reports', 'Reports']];
-const tabs = now => `<nav class="tabs" aria-label="Sections">${TABS.map(([k, t]) => `<button data-tab="${k}"${k === now ? ' aria-current="page"' : ''}>${t}</button>`).join('')}</nav>`;
-function wireTabs() {
-  const go = { daily: home, count: countHome, reports: reportsHome };
-  document.querySelectorAll('[data-tab]').forEach(b => { b.onclick = () => go[b.dataset.tab](); });
-}
 const WHAT = { filled: 'New', moved: 'Moved', emptied: 'Emptied', disposed: 'Thrown out', edited: 'Edited', counted: 'Counted' };
 async function home() {
-  const at = start('Backstock Manager', `${tabs('daily')}
+  section = 'home';
+  const at = start('Backstock Manager', `
     <p class="hello">Hi, ${esc(me.name.split(' ')[0])}!</p><p class="muted">What are you doing with a bin?</p>
     <div class="tiles">${[['new', 'New bin', 'A full bin, ready to log'], ['move', 'Move bins', 'To or from storage'],
       ['empty', 'Empty bin', 'To the floor or tossed'], ['edit', 'Look up / Edit', 'Find or fix a bin']].map(([k, t, d]) =>
       `<button data-go="${k}">${icon(k)}<b>${t}</b><small>${d}</small></button>`).join('')}</div>
     <h2>Latest changes</h2><div id="recent"><p class="muted">Loading…</p></div>
     <div class="ed">${icon('ed')}<span><b>Ask Ed</b><small>Your inventory assistant. He moves in once counts and reports are done.</small></span></div>`, false);
-  wireTabs();
   const go = { new: newBin, move: moveBins, empty: emptyBin, edit: editBin };
   document.querySelectorAll('[data-go]').forEach(b => { b.onclick = () => go[b.dataset.go](); });
   try {
@@ -162,6 +173,9 @@ function detailFields(b = {}, askPlace = true) {
 }
 // Changing the subcategory picks its usual label color. It can still be changed; a mismatch is pointed out, not blocked.
 function wireDetails() {
+  let typed = false;
+  $('#rest').oninput = () => { typed = true; };
+  unsaved = () => typed && !!$('#sub');
   const usual = () => lists.subcategories.find(s => s.id === Number($('#sub').value))?.usual_color;
   const warn = () => {
     const u = usual(), c = picked('color');
@@ -247,6 +261,7 @@ function moveBins(no) {
     <p class="muted">Type each bin number. They add to the list below.</p><div id="problem"></div>
     <div id="rows"></div><button class="go" id="save" disabled>Move</button>`);
   const at = screenNo, input = $('#bin');
+  unsaved = () => list.size > 0;
   const draw = () => {
     const ready = [...list.values()].filter(x => !x.failed).length;
     $('#rows').innerHTML = list.size ? `<ul class="list" style="margin-bottom:14px">${[...list].map(([n, x]) =>
@@ -366,9 +381,9 @@ const storeDate = t => showDate(new Intl.DateTimeFormat('en-CA', { timeZone: 'Am
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
 async function countHome() {
-  const at = start('Backstock Manager', `${tabs('count')}<p class="hello">Count</p><p class="muted">Pick a location, then type each bin you find.</p>
+  section = 'count';
+  const at = start('Backstock Manager', `<p class="hello">Count</p><p class="muted">Pick a location, then type each bin you find.</p>
     <div id="problem"></div><div id="spots"><p class="muted">Loading…</p></div>`, false);
-  wireTabs();
   let rows;
   try { rows = await api.read('count_sessions', 'cancelled=is.false&order=finished_at.desc&limit=15'); }   // open counts come first
   catch (e) {
@@ -405,7 +420,7 @@ async function countState(c) {
 function counting(c) {
   const at = start('Count', `${banner(c.location_code)}
     ${binField}<div id="rest"></div><div id="counted"></div>${button('review', 'See what is missing')}`);
-  $('#back').onclick = countHome;
+  setBack(countHome);
   $('#review').onclick = () => countReview(c);
   let state = null;
   const refresh = async () => {
@@ -452,7 +467,7 @@ function counting(c) {
 
 async function countReview(c) {
   const at = start('What is missing', '<p class="muted">Loading…</p>');
-  $('#back').onclick = () => counting(c);
+  setBack(() => counting(c));
   let state;
   try { state = await countState(c); } catch (e) { if (at === screenNo || e.signedOut) showProblem(e, main); return; }
   if (at !== screenNo) return;
@@ -483,7 +498,7 @@ function missingBin(c, b) {
     { value: 'Disposed', text: 'Bin thrown out' }, { value: 'moved', text: 'Somewhere else' }], null)}
     <div id="where" hidden>${radios('to', 'Where is it?', lists.locations.filter(l => l.active && l.code !== c.location_code).map(l => ({ value: l.code, text: l.name.replace('Offsite Storage', 'Offsite') })), null)}</div>
     <p class="muted">Not sure? Go back and leave it on the missing list.</p><div id="problem"></div><button class="go" id="save">Save</button>`);
-  $('#back').onclick = () => countReview(c);
+  setBack(() => countReview(c));
   document.querySelectorAll('input[name=fate]').forEach(r => { r.onchange = () => { $('#where').hidden = picked('fate') !== 'moved'; }; });
   $('#save').onclick = ev => busy(ev.currentTarget, async () => {
     const fate = picked('fate'), to = picked('to');
@@ -499,7 +514,7 @@ function missingBin(c, b) {
 // The printable result of a count, finished or still open
 async function countResult(c, back = countHome) {
   const at = start('Count result', `<div class="noprint"><button class="go" id="print" disabled>Print</button></div><div id="paper"><p class="muted">Loading…</p></div>`);
-  $('#back').onclick = () => back();
+  setBack(() => back());
   let bins;
   try { bins = c.missing.length ? await api.read('bins_now', 'order=bin_no') : []; }
   catch (e) { if (at === screenNo || e.signedOut) showProblem(e, $('#paper')); return; }
@@ -522,9 +537,9 @@ const REPORTS = {
   checklist: ['Bin checklist', 'Every bin in number order, with a box to tick'],
 };
 function reportsHome() {
-  start('Backstock Manager', `${tabs('reports')}<p class="hello">Reports</p><p class="muted">Pick one to see it, then print it if you like.</p>
+  section = 'reports';
+  start('Backstock Manager', `<p class="hello">Reports</p><p class="muted">Pick one to see it, then print it if you like.</p>
     <div class="rows">${Object.entries(REPORTS).map(([k, [t, d]]) => `<button data-report="${k}">${icon(k)}<span><b>${t}</b><small>${d}</small></span></button>`).join('')}</div>`, false);
-  wireTabs();
   document.querySelectorAll('[data-report]').forEach(b => { b.onclick = () => report(b.dataset.report); });
 }
 const table = (heads, rows) => `<div class="scroll"><table><thead><tr>${heads.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.map(r =>
@@ -535,7 +550,7 @@ async function report(kind) {
   const [title] = REPORTS[kind];
   const at = start(title, `<div class="noprint">${kind === 'summary' ? '' : `<div class="field"><label for="where">Location</label><select id="where"><option value="">All locations</option>${
     lists.locations.map(l => `<option value="${l.code}">${esc(l.name)}</option>`).join('')}</select></div>`}<button class="go" id="print" disabled>Print</button></div><div id="paper"><p class="muted">Loading…</p></div>`);
-  $('#back').onclick = reportsHome;
+  setBack(reportsHome);
   let bins;
   try { bins = await api.read('bins_now', 'status=neq.Disposed&order=bin_no'); }
   catch (e) { if (at === screenNo || e.signedOut) showProblem(e, $('#paper')); return; }
@@ -644,8 +659,7 @@ async function itemsPerBin() {
   const changed = () => boxes.filter(i => value(i) !== saved.get(i.dataset.sub));
   const draw = () => { const n = changed().length; save.disabled = !n; save.textContent = n ? `Save ${n} change${n === 1 ? '' : 's'}` : 'No changes yet'; };
   boxes.forEach(i => { i.oninput = () => { i.value = i.value.replace(/\D/g, ''); draw(); }; });
-  const back = $('#back').onclick;
-  $('#back').onclick = ev => { if (!changed().length || confirm('Leave without saving your changes?')) back(ev); };
+  unsaved = () => changed().length > 0;
   save.onclick = async () => {
     await busy(save, async () => {
       const zero = changed().find(i => value(i) === 0);
