@@ -1,4 +1,4 @@
-import { supabaseApi } from './api.js?v=21';   // raise v here and in index.html with every update
+import { supabaseApi } from './api.js?v=22';   // raise v here and in index.html with every update
 
 const cfg = window.BSM_CONFIG;
 const $ = (s, el = document) => el.querySelector(s);
@@ -157,7 +157,7 @@ async function enter() {
 // ---------------------------------------------------------------- home
 const WHAT = { filled: 'New', moved: 'Moved', emptied: 'Emptied', disposed: 'Thrown out', edited: 'Edited', counted: 'Counted' };
 // A bar that opens and closes a list. Each phone remembers its own choice; closed to start with.
-const LATEST = 'bsm-latest-open', FINISHED = 'bsm-finished-open', folds = {};
+const LATEST = 'bsm-latest-open', FINISHED = 'bsm-finished-open', SAVED = 'bsm-saved-open', folds = {};
 const isOpen = key => { try { folds[key] ??= localStorage.getItem(key) === '1'; } catch { /* private mode */ } return !!folds[key]; };
 const foldBar = (id, title, box) => `<button type="button" class="fold" id="${id}" aria-controls="${box}"><b>${title}</b><span></span></button><div id="${box}" class="folded"></div>`;
 function wireFold(id, box, key, draw) {
@@ -386,7 +386,8 @@ async function sheetsHome(note = '') {
     const day = t => showDate(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(t)));
     $('#waiting').innerHTML = `${open.length ? `<div class="rows">${open.map(b => `<button data-sheet="${b.id}">${icon('sheet')}<span><b>Waiting to be checked</b>
         <small>${b.lines} lines, ${b.pages} page${Number(b.pages) === 1 ? '' : 's'} · added ${day(b.added_at)} by ${esc(b.added_by)}</small></span></button>`).join('')}</div>` : '<p class="note good">No sheets waiting.</p>'}
-      ${saved.length ? `<h2>Saved</h2><ul class="list">${saved.map(b => `<li>${icon('sheet')}<span>${b.saved} change${Number(b.saved) === 1 ? '' : 's'}<small>from ${b.lines} lines</small></span><small>${day(b.closed_at)}<br>${esc(b.closed_by)}</small></li>`).join('')}</ul>` : ''}`;
+      ${saved.length ? foldBar('savedbar', 'Saved', 'savedlist') : ''}`;
+    if (saved.length) wireFold('savedbar', 'savedlist', SAVED, () => { $('#savedlist').innerHTML = `<ul class="list">${saved.map(b => `<li>${icon('sheet')}<span>${b.saved} change${Number(b.saved) === 1 ? '' : 's'}<small>from ${b.lines} lines</small></span><small>${day(b.closed_at)}<br>${esc(b.closed_by)}</small></li>`).join('')}</ul>`; });
     document.querySelectorAll('[data-sheet]').forEach(b => { b.onclick = () => openSheet(Number(b.dataset.sheet)); });
   } catch (e) { if (at === screenNo || e.signedOut) showProblem(e, $('#waiting')); }
 }
