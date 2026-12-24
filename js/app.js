@@ -1,4 +1,4 @@
-import { supabaseApi } from './api.js?v=7';   // raise v here and in index.html with every update
+import { supabaseApi } from './api.js?v=8';   // raise v here and in index.html with every update
 
 const cfg = window.BSM_CONFIG;
 const $ = (s, el = document) => el.querySelector(s);
@@ -41,7 +41,7 @@ function toast(text) {
 }
 function header(title, back) {
   top_.innerHTML = back ? `<button id="back">‹ Back</button><h1>${esc(title)}</h1><span style="width:64px"></span>`
-    : `<h1>${esc(title)}</h1>${me ? `<button id="account" aria-label="Account and settings">${esc(me.initials)}</button>` : ''}`;
+    : `<h1>${me ? '<img class="mark" src="mark.png?v=1" alt="">' : ''}${esc(title)}</h1>${me ? `<button id="account" aria-label="Account and settings">${esc(me.initials)}</button>` : ''}`;
   if (back) $('#back').onclick = home;
   else if (me) $('#account').onclick = account;
 }
@@ -49,6 +49,7 @@ function start(title, html, back = true) {
   screenNo++; header(title, back); main.innerHTML = html; scrollTo(0, 0);
   return screenNo;
 }
+const LOGO = '<img class="logo" src="logo.png?v=1" width="720" height="293" alt="Style Encore">';
 const problem = text => `<p class="note bad" role="alert">${esc(text)}</p>`;
 function showProblem(e, box = $('#problem')) {
   if (e.signedOut) { me = null; signIn(e.message); return; }
@@ -67,6 +68,7 @@ async function busy(btn, work) {
 // ---------------------------------------------------------------- sign in
 function signIn(message) {
   start('Backstock Manager', `
+    ${LOGO}
     <form id="f">
       <div id="problem">${message ? problem(message) : ''}</div>
       <div class="field"><label for="email">Email</label><input id="email" type="email" autocomplete="username" autocapitalize="off" required></div>
@@ -504,7 +506,7 @@ async function countResult(c, back = countHome) {
   if (at !== screenNo) return;
   const rows = c.missing.map(no => bins.find(b => b.bin_no === no)).filter(Boolean);
   const now = b => b.status !== 'Active' ? (b.status === 'Empty' ? 'Empty' : 'Thrown out') : esc(b.location || 'No location');
-  $('#paper').innerHTML = `<div class="papertop"><h1>Count: ${esc(placeName(c.location_code))}</h1><p>Style Encore Chesapeake · ${
+  $('#paper').innerHTML = `<div class="papertop">${LOGO}<h1>Count: ${esc(placeName(c.location_code))}</h1><p>Style Encore Chesapeake · ${
     c.finished_at ? `finished ${storeDate(c.finished_at)} by ${esc(c.finished_by)}` : `${showDate(today())}, still counting`}${cfg.env === 'live' ? '' : ' · TEST DATA'}</p>
     <p>${plural(c.counted, 'bin')} counted · ${c.missing.length} missing</p></div>${rows.length ? `<h2>Missing bins</h2>${
     table(['Found?', 'Bin', 'Subcategory', 'Packed', 'App says now'], rows.map(b => ['<i class="tick"></i>', `<b>${esc(b.bin_no)}</b>`, b.status === 'Active' ? what(b) : '', showDate(b.packed_on), now(b)]))}`
@@ -562,7 +564,7 @@ async function report(kind) {
         ? table(['Bin', 'Subcategory', 'Packed', 'Days', 'Color'], list.map(b => [`<b>${esc(b.bin_no)}</b>`, what(b), showDate(b.packed_on), b.days_old, esc(b.label_color)]))
         : table(['Here?', 'Bin', 'Subcategory', 'Packed'], list.map(b => ['<i class="tick"></i>', `<b>${esc(b.bin_no)}</b>`, b.status === 'Active' ? what(b) : 'Empty', showDate(b.packed_on)])));
     }
-    $('#paper').innerHTML = `<div class="papertop"><h1>${title}</h1><p>Style Encore Chesapeake · ${showDate(today())} · ${plural(where ? full.filter(b => b.location_code === where).length : full.length, 'full bin')}${
+    $('#paper').innerHTML = `<div class="papertop">${LOGO}<h1>${title}</h1><p>Style Encore Chesapeake · ${showDate(today())} · ${plural(where ? full.filter(b => b.location_code === where).length : full.length, 'full bin')}${
       cfg.env === 'live' ? '' : ' · TEST DATA'}</p></div>${parts.join('') || '<p class="muted">No bins to show.</p>'}`;
     $('#print').disabled = !parts.length;
   };

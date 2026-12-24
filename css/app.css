@@ -13,10 +13,12 @@
 body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.4 -apple-system, "Segoe UI", Roboto, Arial, sans-serif; }
 [hidden] { display: none !important; }
 #testbar { background: var(--test); color: var(--ink); text-align: center; font-weight: 700; font-size: 14px; padding: calc(6px + env(safe-area-inset-top)) 8px 6px; position: sticky; top: 0; z-index: 5; }
-#top { background: var(--charcoal); color: #fff; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 60px; padding: 6px 14px; border-bottom: 4px solid var(--blush); }
+#top { background: var(--charcoal); color: #fff; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 60px; padding: 6px 14px; border-bottom: 4px solid #d2b887; }
 #top h1 { font: 700 21px/1.2 var(--serif); margin: 0; }
+#top h1 { display: flex; align-items: center; gap: 10px; }
+#top .mark { width: 40px; height: 40px; padding: 4px; object-fit: contain; border-radius: 50%; background: #fff; }
 #top button { background: none; border: 0; color: #fff; font: inherit; font-weight: 600; min-height: 44px; padding: 0 8px; }
-#top #account { background: var(--blush); color: var(--ink); min-width: 46px; min-height: 46px; border-radius: 50%; font-weight: 700; font-size: 16px; padding: 0; }
+#top #account { background: #e3d0ab; color: var(--ink); min-width: 46px; min-height: 46px; border-radius: 50%; font-weight: 700; font-size: 16px; padding: 0; }
 #top #back { min-width: 72px; text-align: left; padding-left: 0; }
 main { max-width: 540px; margin: 0 auto; padding: 18px 14px calc(110px + env(safe-area-inset-bottom)); }
 h2 { font: 700 20px/1.25 var(--serif); margin: 28px 0 10px; }
@@ -44,6 +46,11 @@ em.going { background: #fbecc8; color: #5f3d00; }
 .dot.big { width: 24px; height: 24px; }
 em.miss, em.ok, em.going { display: inline-block; margin-top: 4px; padding: 2px 10px; border-radius: 99px; font-style: normal; font-size: 14px; font-weight: 700; }
 em.miss { background: #fbe3de; color: #7d1a11; } em.ok { background: #d5e8e4; color: #184a43; }
+
+/* The logo picture has a white background; multiply lets the page color show through */
+.logo { display: block; width: 230px; height: auto; margin: 14px auto 26px; mix-blend-mode: multiply; }
+.papertop .logo { float: right; width: 104px; margin: 0 0 6px 12px; }
+.papertop::after { content: ""; display: block; clear: both; }
 
 /* Home */
 .hello { font: 700 26px/1.2 var(--serif); margin: 4px 0 2px; }
