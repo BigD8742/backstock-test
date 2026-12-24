@@ -1,4 +1,4 @@
-import { supabaseApi } from './api.js?v=18';   // raise v here and in index.html with every update
+import { supabaseApi } from './api.js?v=19';   // raise v here and in index.html with every update
 
 const cfg = window.BSM_CONFIG;
 const $ = (s, el = document) => el.querySelector(s);
@@ -205,11 +205,42 @@ const picked = name => $(`input[name=${name}]:checked`)?.value ?? null;
 const places = (legend, value, name = 'loc') => radios(name, legend, lists.locations.filter(l => l.active || l.code === value)
   .map(l => ({ value: l.code, text: l.name.replace('Offsite Storage', 'Offsite') })), value);
 
+const labelBox = (name, on) => `<label><input type="checkbox" name="label" value="${esc(name)}"${on ? ' checked' : ''}><span>${esc(name)}</span></label>`;
+const canAddLabel = () => !!lists.labels?.some(l => 'added_by' in l);   // false until the database has setup file 0005
 const labelBoxes = (has = []) => {
   const names = (lists.labels || []).filter(l => l.active || has.includes(l.name)).map(l => l.name);
-  return names.length ? `<fieldset class="field"><legend>Special label, if any</legend><div class="choices">${names.map(n =>
-    `<label><input type="checkbox" name="label" value="${esc(n)}"${has.includes(n) ? ' checked' : ''}><span>${esc(n)}</span></label>`).join('')}</div></fieldset>` : '';
+  return names.length || canAddLabel() ? `<fieldset class="field"><legend>Special label, if any</legend><div class="choices" id="labelpick">${names.map(n => labelBox(n, has.includes(n))).join('')}${
+    canAddLabel() ? '<button type="button" id="newlabel">+ New label</button>' : ''}</div>
+    <div id="labeladd" hidden><label for="labelname">New label name</label><div class="addrow"><input id="labelname" maxlength="30" autocapitalize="words" autocomplete="off">${button('labelsave', 'Add')}</div>
+      <div id="labelproblem"></div></div></fieldset>` : '';
 };
+// Adds a label to the store's list and ticks it on this bin, without leaving the form
+function wireNewLabel() {
+  if (!$('#newlabel')) return;
+  const open = on => { $('#labeladd').hidden = !on; $('#newlabel').hidden = on; $('#labelproblem').innerHTML = ''; if (on) $('#labelname').focus(); };
+  $('#newlabel').onclick = () => open(true);
+  $('#labelname').onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); $('#labelsave').click(); } };
+  $('#labelsave').onclick = async () => {
+    const box = $('#labeladd'), btn = $('#labelsave'), typed = $('#labelname').value.trim().replace(/\s+/g, ' ');
+    if (btn.disabled) return;
+    if (!typed) return open(false);
+    // Holidays and clothing types already have a subcategory, which keeps those bins together in reports
+    const words = typed.toLowerCase().split(' ').filter(w => w.length > 4);
+    const sub = lists.subcategories.find(s => s.active && words.some(w => s.name.toLowerCase().includes(w)));
+    if (sub && !lists.labels.some(l => l.name.toLowerCase() === typed.toLowerCase())
+      && !confirm(`There is already a subcategory called "${sub.name}". If that fits, tap Cancel and pick it as the subcategory.\n\nAdd "${typed}" as a special label anyway?`)) return;
+    btn.disabled = true;
+    try {
+      const name = await api.run('add_special_label', { p_name: typed });
+      if (!lists.labels.some(l => l.name === name)) lists.labels.push({ name, active: true, added_by: me?.initials });
+      if (!box.isConnected) return;
+      let tick = [...document.querySelectorAll('input[name=label]')].find(i => i.value === name);
+      if (!tick) { $('#newlabel').insertAdjacentHTML('beforebegin', labelBox(name)); tick = $('#newlabel').previousElementSibling.querySelector('input'); }
+      tick.checked = true; $('#labelname').value = ''; open(false); $('#problem').innerHTML = '';
+    } catch (e) { if (box.isConnected || e.signedOut) showProblem(e, $('#labelproblem')); }
+    finally { btn.disabled = false; }
+  };
+}
 function detailFields(b = {}, askPlace = true) {
   const seasons = [...new Set(lists.subcategories.map(s => s.season))];
   return `
@@ -241,12 +272,14 @@ function wireDetails() {
   };
   document.querySelectorAll('input[name=color]').forEach(r => { r.onchange = warn; });
   warn();
+  wireNewLabel();
 }
 // Staff don't count items; the database uses the subcategory's items-per-bin estimate. A count already saved is kept.
 function details(binNo, b = {}, place = picked('loc')) {
   const d = { p_bin_no: binNo, p_subcategory_id: Number($('#sub').value) || null, p_label_color: picked('color'), p_location: place,
     p_packed_on: $('#date').value || null, p_item_count: b.item_count ?? null, p_first_out: $('#first').checked, p_notes: $('#notes').value };
   if (lists.labels) d.p_labels = [...document.querySelectorAll('input[name=label]:checked')].map(i => i.value);
+  if ($('#labelname')?.value.trim()) throw new Error('You typed a new label. Tap Add next to it, or clear it, then save.');
   if (!d.p_subcategory_id) throw new Error('Please pick a subcategory.');
   if (!d.p_label_color) throw new Error('Please pick the label color.');
   if (!d.p_location) throw new Error('Please pick a location.');
@@ -772,7 +805,7 @@ async function labelList() {
   try {
     lists.labels = await api.read('special_labels', 'order=name');
     if (at !== screenNo) return;
-    $('#names').innerHTML = `<ul class="list">${lists.labels.map(l => `<li><span><b>${esc(l.name)}</b><small>${l.active ? 'In use' : 'Switched off'}</small></span>
+    $('#names').innerHTML = `<ul class="list">${lists.labels.map(l => `<li><span><b>${esc(l.name)}</b><small>${l.active ? 'In use' : 'Switched off'}${l.added_by ? ` · added by ${esc(l.added_by)}` : ''}</small></span>
       <button data-id="${l.id}" data-on="${l.active}">${l.active ? 'Switch off' : 'Switch on'}</button></li>`).join('')}</ul>`;
     document.querySelectorAll('[data-id]').forEach(b => { b.onclick = () => busy(b, async () => { await api.setLabelActive(b.dataset.id, b.dataset.on !== 'true'); labelList(); }); });
   } catch (e) { if (at === screenNo || e.signedOut) showProblem(e, $('#names')); }
