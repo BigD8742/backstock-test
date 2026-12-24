@@ -1,4 +1,4 @@
-import { supabaseApi } from './api.js?v=13';   // raise v here and in index.html with every update
+import { supabaseApi } from './api.js?v=14';   // raise v here and in index.html with every update
 
 const cfg = window.BSM_CONFIG;
 const $ = (s, el = document) => el.querySelector(s);
@@ -314,9 +314,9 @@ const lateNote = (did, late) => late.length ? `<p class="note warn" role="status
 function moveBins(no, note = '') {
   const list = new Map(), late = [];
   let fixing = false;
-  start('Move bins', `${note}${places('Where are they going?', null, 'to')}${dateField('Date moved')}${binField}
+  start('Move bins', `${note}${binField}
     <p class="muted">Type each bin number. Check what the app shows against the label, and tap <b>Fix</b> if something is wrong.</p><div id="problem"></div>
-    <div id="rows"></div><button class="go" id="save" disabled>Move</button>`);
+    <div id="rows"></div>${places('Where are they going?', null, 'to')}${dateField('Date moved')}<button class="go" id="save" disabled>Move</button>`);
   const at = screenNo, input = $('#bin');
   unsaved = () => list.size > 0;
   const draw = () => {
@@ -392,7 +392,7 @@ function moveBins(no, note = '') {
     if (input.value.length === 3) { const n = input.value; input.value = ''; add(n); }
   };
   document.querySelectorAll('input[name=to]').forEach(r => { r.onchange = draw; });
-  if (no) add(no);
+  if (no) add(no); else input.focus();
   $('#save').onclick = async ev => {
     await busy(ev.currentTarget, async () => {
       const to = picked('to'), on = $('#date').value;
