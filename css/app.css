@@ -181,6 +181,8 @@ ul.list li small .dot { display: inline-block; width: 13px; height: 13px; margin
 table { border-collapse: collapse; width: 100%; font-size: 15px; }
 th { text-align: left; font-size: 13px; background: #ece4db; } th, td { padding: 9px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
 tr:last-child td { border-bottom: 0; } td small { display: block; color: var(--muted); font-size: 13px; }
+.inrow { width: 100%; min-height: 44px; margin: -6px 0; padding: 0; border: 0; background: none; color: var(--teal); font: inherit; font-weight: 700; text-align: left; text-decoration: underline; text-underline-offset: 3px; }
+td:has(.inrow), td:has(.inrow) ~ td { vertical-align: middle; }
 .tick { display: block; width: 20px; height: 20px; border: 1.5px solid var(--ink); border-radius: 3px; }
 @media print {
   @page { margin: 0.5in; }
@@ -191,6 +193,7 @@ tr:last-child td { border-bottom: 0; } td small { display: block; color: var(--m
   table { font-size: 10pt; } th, td { border: 1px solid #999 !important; padding: 3pt 5pt; }
   th { background: #eee; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   thead { display: table-header-group; } tr { break-inside: avoid; } h2 { break-after: avoid; margin: 14pt 0 0; font-size: 13pt; }
+  .inrow { min-height: 0; margin: 0; color: #000; font-weight: 400; text-decoration: none; }
   .tick { width: 11pt; height: 11pt; }
 }
 

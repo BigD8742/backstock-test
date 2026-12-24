@@ -1,5 +1,5 @@
-import { supabaseApi } from './api.js?v=23';   // raise v here, on the next line and in index.html with every update
-import { preparePage } from './photos.js?v=23';
+import { supabaseApi } from './api.js?v=24';   // raise v here, on the next line and in index.html with every update
+import { preparePage } from './photos.js?v=24';
 
 const cfg = window.BSM_CONFIG;
 const $ = (s, el = document) => el.querySelector(s);
@@ -1107,7 +1107,7 @@ async function countResult(c, back = countHome) {
 // ---------------------------------------------------------------- reports (read only)
 const REPORTS = {
   onhand: ['What we have', 'Every full bin by location and subcategory, oldest first'],
-  summary: ['Totals by subcategory', 'Full bins and estimated items in each location'],
+  summary: ['Bins by subcategory', 'How many of each, by location and in total. Most bins first'],
   checklist: ['Bin checklist', 'Every bin in number order, with a box to tick'],
 };
 function reportsHome() {
@@ -1120,29 +1120,45 @@ const table = (heads, rows) => `<div class="scroll"><table><thead><tr>${heads.ma
   `<tr>${r.map(c => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
 const what = b => `${b.first_out ? '⭐ ' : ''}${esc(b.subcategory)}${b.labels?.length ? `<small>${b.labels.map(esc).join(', ')}</small>` : ''}`;
 
-async function report(kind) {
-  const [title] = REPORTS[kind];
-  const at = start(title, `<div class="noprint">${kind === 'summary' ? '' : `<div class="field"><label for="where">Location</label><select id="where"><option value="">All locations</option>${
+// sub: show only this subcategory's bins (opened from Bins by subcategory)
+async function report(kind, sub = null) {
+  const title = sub ? sub.name : REPORTS[kind][0];
+  const at = start(sub ? 'Oldest first' : title, `<div class="noprint">${kind === 'summary' || sub ? '' : `<div class="field"><label for="where">Location</label><select id="where"><option value="">All locations</option>${
     lists.locations.map(l => `<option value="${l.code}">${esc(l.name)}</option>`).join('')}</select></div>`}<button class="go" id="print" disabled>Print</button></div><div id="paper"><p class="muted">Loading…</p></div>`);
-  setBack(reportsHome);
+  setBack(sub ? () => report('summary') : reportsHome);
   let bins;
   try { bins = await api.read('bins_now', 'status=neq.Disposed&order=bin_no'); }
   catch (e) { if (at === screenNo || e.signedOut) showProblem(e, $('#paper')); return; }
   if (at !== screenNo) return;
-  const full = bins.filter(b => b.status === 'Active');
+  const full = bins.filter(b => b.status === 'Active' && (!sub || b.subcategory_id === sub.id));
   const draw = () => {
     const where = $('#where')?.value || '';
     const places = [...lists.locations, { code: null, name: 'No location' }].filter(l => !where || l.code === where);
     const here = (l, from) => from.filter(b => b.location_code === l.code);
     const parts = [];
-    if (kind === 'summary') {
+    if (sub) {
+      const place = b => esc(places.find(l => l.code === b.location_code)?.name || 'No location');
+      const list = [...full].sort((a, b) => a.packed_on.localeCompare(b.packed_on) || a.bin_no.localeCompare(b.bin_no));
+      const spread = places.map(l => [l, here(l, full).length]).filter(([, n]) => n);
+      if (list.length) parts.push(`<p>${spread.map(([l, n]) => `${esc(l.name)}: <b>${n}</b>`).join(' · ')}</p>`,
+        table(['Bin', 'Where', 'Packed', 'Days'], list.map(b => [`<b>${b.first_out ? '⭐ ' : ''}${esc(b.bin_no)}</b>`,
+          `${place(b)}${b.labels?.length ? `<small>${b.labels.map(esc).join(', ')}</small>` : ''}`, showDate(b.packed_on), b.days_old])),
+        list.some(b => b.first_out) ? '<p class="muted">⭐ = marked First Out</p>' : '');
+    } else if (kind === 'summary') {
       const used = places.filter(l => here(l, full).length);
-      const rows = lists.subcategories.map(s => ({ s, of: full.filter(b => b.subcategory_id === s.id) })).filter(r => r.of.length).map(({ s, of }) => {
+      const line = (name, of) => {
         const known = of.filter(b => b.items_estimate != null);
-        return [esc(s.name), ...used.map(l => here(l, of).length || ''), `<b>${of.length}</b>`,
+        return [name, `<b>${of.length}</b>`, ...used.map(l => here(l, of).length || ''),
           known.length ? `${known.reduce((n, b) => n + b.items_estimate, 0)}${known.length < of.length ? '+' : ''}` : '', showDate(of.map(b => b.packed_on).sort()[0])];
-      });
-      if (rows.length) parts.push(table(['Subcategory', ...used.map(l => esc(l.name.replace('Offsite Storage', 'Offsite'))), 'All bins', 'Items', 'Oldest'], rows),
+      };
+      // most bins first; the same number of bins: oldest first
+      const oldest = of => of.map(b => b.packed_on).sort()[0];
+      const groups = lists.subcategories.map(s => ({ s, of: full.filter(b => b.subcategory_id === s.id) })).filter(r => r.of.length)
+        .sort((a, b) => b.of.length - a.of.length || oldest(a.of).localeCompare(oldest(b.of)));
+      const rows = groups.map(({ s, of }) => line(`<button type="button" class="inrow" data-sub="${s.id}">${esc(s.name)}</button>`, of));
+      if (rows.length) rows.push(line('<b>All full bins</b>', full));
+      if (rows.length) parts.push('<p class="muted noprint">Tap a subcategory to see its bins, oldest first.</p>',
+        table(['Subcategory', 'Total', ...used.map(l => esc(l.name.replace('Offsite Storage', 'Offsite'))), 'Items', 'Oldest'], rows),
         '<p class="muted">Items are estimates. A + means some bins have no estimate yet, so the real number is higher.</p>');
     } else for (const l of places) {
       const list = here(l, kind === 'onhand' ? full : bins);
@@ -1156,6 +1172,7 @@ async function report(kind) {
     $('#paper').innerHTML = `<div class="papertop">${LOGO}<h1>${title}</h1><p>Style Encore Chesapeake · ${showDate(today())} · ${plural(where ? full.filter(b => b.location_code === where).length : full.length, 'full bin')}${
       cfg.env === 'live' ? '' : ' · TEST DATA'}</p></div>${parts.join('') || '<p class="muted">No bins to show.</p>'}`;
     $('#print').disabled = !parts.length;
+    document.querySelectorAll('.inrow').forEach(b => { b.onclick = () => report('onhand', lists.subcategories.find(s => String(s.id) === b.dataset.sub)); });
   };
   if ($('#where')) $('#where').onchange = draw;
   $('#print').onclick = () => print();
