@@ -74,25 +74,26 @@
 </head>
 <body>
 <div class="screen-note">
-  <b>DRAFT, redrawn from the store's feedback.</b> The full count sheet is v3 (no Season column); the others are v2. Five letter pages, upright: 1 Store bin log, 2 Storage run sheet,
+  <b>DRAFT, redrawn from the store's feedback.</b> The store bin log, storage run and full count sheets are v3 (no Season column); the others are v2. Five letter pages, upright: 1 Store bin log, 2 Storage run sheet,
   3 Full count sheet, 4 Items-per-bin list (one time), 5 Code card. Print at 100%. Leave the black corner squares on: they help the scan reader.
 </div>
 
 <!-- 1. STORE BIN LOG: everyday sheet, same column order as the store's own log -->
-<div class="sheet" data-id="LOG v2" data-name="Store bin log" data-about="Every day: new full bins and emptied bins">
+<div class="sheet" data-id="LOG v3" data-name="Store bin log" data-about="Every day: new full bins and emptied bins">
   <div class="top"><h1>Store bin log</h1></div>
   <p class="sub"><b>New full bin:</b> tick <b>STOCK</b>. &nbsp; <b>Bin emptied onto the floor:</b> tick <b>FLOOR</b>. &nbsp; One bin per line. Mistake? Cross out the whole line.</p>
   <div class="hdr"><span class="f">Year: 20 <span data-digits="2"></span></span><span class="f">Page: <span class="line" style="width:.5in"></span></span></div>
   <table class="fill">
-    <colgroup><col style="width:.28in"><col style="width:.9in"><col style="width:.85in"><col><col style="width:.65in"><col style="width:1.08in"><col style="width:.95in"><col style="width:.65in"></colgroup>
-    <thead><tr><th>#</th><th>Bin #</th><th>Date</th><th>Subcategory<span>in words</span></th><th>Code<span>if you know it</span></th><th>Season</th><th>Location</th><th>Your<br>Initials</th></tr></thead>
-    <tbody data-rows="20" data-cols="bin,date,,code,season,where,"></tbody>
+    <colgroup><col style="width:.28in"><col style="width:.9in"><col style="width:.85in"><col><col style="width:.65in"><col style="width:.95in"><col style="width:.65in"></colgroup>
+    <thead><tr><th>#</th><th>Bin #</th><th>Date</th><th>Subcategory<span>in words, see the bottom of the page</span></th><th>Code<span>if you know it</span></th><th>Location</th><th>Your<br>Initials</th></tr></thead>
+    <tbody data-rows="20" data-cols="bin,date,,code,where,"></tbody>
   </table>
-  <div class="foot"><b>Season:</b> B = Basics · S/S = Spring/Summer · F/W = Fall/Winter &nbsp;&nbsp; <b>Men's?</b> Write "Men's" in the subcategory. &nbsp;&nbsp; <b>Special bins</b> (Spring Drop, Free People): write it with the subcategory.</div>
+  <div class="foot"><b>Men's?</b> Write "Men's" in the subcategory. &nbsp;&nbsp; <b>Special bins</b> (Spring Drop, Free People): write it with the subcategory.
+    <div class="tellus"></div></div>
 </div>
 
 <!-- 2. STORAGE RUN -->
-<div class="sheet" data-id="RUN v2" data-name="Storage run sheet" data-about="Bins going to storage or coming back">
+<div class="sheet" data-id="RUN v3" data-name="Storage run sheet" data-about="Bins going to storage or coming back">
   <div class="top"><h1>Storage run sheet</h1></div>
   <p class="sub">One sheet for each storage location, each trip.</p>
   <div class="hdr">
@@ -102,9 +103,9 @@
   </div>
   <h2>TAKING TO storage <small>(out of season or overstock)</small></h2>
   <table class="fill">
-    <colgroup><col style="width:.28in"><col style="width:.9in"><col><col style="width:.65in"><col style="width:1.08in"></colgroup>
-    <thead><tr><th>#</th><th>Bin #</th><th>Subcategory<span>in words</span></th><th>Code<span>if you know it</span></th><th>Season</th></tr></thead>
-    <tbody data-rows="10" data-cols="bin,,code,season"></tbody>
+    <colgroup><col style="width:.28in"><col style="width:.9in"><col><col style="width:.65in"></colgroup>
+    <thead><tr><th>#</th><th>Bin #</th><th>Subcategory<span>in words, see the bottom of the page</span></th><th>Code<span>if you know it</span></th></tr></thead>
+    <tbody data-rows="10" data-cols="bin,,code"></tbody>
   </table>
   <h2>BRINGING BACK to the store <small>Before you go, write what is needed. Add the bin # when you find it. Oldest date first.</small></h2>
   <table class="fill">
@@ -112,7 +113,8 @@
     <thead><tr><th>#</th><th>What is needed<span>such as "oldest long sleeves"</span></th><th>Bin #</th><th>Date on label<span>month / day / year</span></th><th>Went to</th></tr></thead>
     <tbody data-rows="10" data-cols=",bin,date3,back"></tbody>
   </table>
-  <div class="foot"><b>STOCK</b> = kept in the back room, still full. &nbsp; <b>FLOOR</b> = emptied onto the floor right away (no need to write it on the store bin log too).</div>
+  <div class="foot"><b>STOCK</b> = kept in the back room, still full. &nbsp; <b>FLOOR</b> = emptied onto the floor right away (no need to write it on the store bin log too). &nbsp; <b>Men's?</b> Write "Men's".
+    <div class="tellus"></div></div>
 </div>
 
 <!-- 3. FULL COUNT -->
@@ -131,9 +133,7 @@
     <tbody data-rows="20" data-cols="bin,date3,,code,one,one"></tbody>
   </table>
   <div class="foot"><b>Empty bin:</b> write the bin # and tick Empty. Leave the rest blank. &nbsp;&nbsp; <b>First Out:</b> tick only if the bin is marked First Out. &nbsp;&nbsp; <b>Men's?</b> Write "Men's".
-    <div class="tellus"><b>Please also write:</b>
-      <span><b>Dresses:</b> S/S or F/W, and Short or Maxi</span> <span><b>Skirts:</b> S/S, F/W or Basics</span> <span><b>Sweaters:</b> Heavy or Light</span>
-      <span><b>Coats:</b> F/W, Puffy or Blazers</span> <span><b>Athletic:</b> Tops, Bottoms, Shorts or Leggings</span></div></div>
+    <div class="tellus"></div></div>
 </div>
 
 <!-- 4. ITEMS PER BIN -->
@@ -162,8 +162,11 @@
   const digits = n => '<span class="digits">' + '<span class="bx"></span>'.repeat(n) + '</span>';
   const ticks = l => '<span class="cks">' + l.map(x => '<span class="ck"><i></i>' + x + '</span>').join('') + '</span>';
   const gap = '&nbsp;'.repeat(6), slash = '<span class="slash">/</span>';
-  const CELL = { bin: digits(3), code: digits(2), date: slash, date3: slash + gap + slash, season: ticks(['B','S/S','F/W']),
+  const CELL = { bin: digits(3), code: digits(2), date: slash, date3: slash + gap + slash,
     where: ticks(['STOCK','FLOOR']), back: ticks(['STOCK','FLOOR']), one: ticks(['']), '': '' };
+
+  // What the words must say, because the subcategory gives the season. Same box on every sheet people write on.
+  document.querySelectorAll('.tellus').forEach(e => { e.innerHTML = '<b>Please also write:</b> <span><b>Dresses:</b> S/S or F/W, and Short or Maxi</span> <span><b>Skirts:</b> S/S, F/W or Basics</span> <span><b>Sweaters:</b> Heavy or Light</span> <span><b>Coats:</b> F/W, Puffy or Blazers</span> <span><b>Athletic:</b> Tops, Bottoms, Shorts or Leggings</span>'; });
 
   document.querySelectorAll('.sheet').forEach(s => {
     s.insertAdjacentHTML('afterbegin', ['tl','tr','bl','br'].map(c => '<div class="mk ' + c + '"></div>').join(''));
