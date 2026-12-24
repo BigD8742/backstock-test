@@ -51,6 +51,42 @@ export async function preparePage(file, turns = 0) {
   return page;
 }
 
+// ---------------- scanned PDFs
+export const isPdf = f => f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
+const SHARP = 2300;   // short side of a PDF page as a picture: as much as the reader can use from each half
+let pdfReader = null;
+// Turns each page of a PDF into a picture, as if it had been photographed. Mozilla's pdf.js (app/vendor/pdfjs) does the
+// drawing, on this phone or computer, and is fetched only when someone picks a PDF.
+export async function pdfPages(file, most, tell = () => {}) {
+  pdfReader ||= import('../vendor/pdfjs/pdf-4.10.38.js').then(m => {
+    m.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdfjs/pdf-worker-4.10.38.js', import.meta.url).href;
+    return m;
+  }).catch(e => { pdfReader = null; throw e; });
+  const lib = await pdfReader, job = lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false });
+  try {
+    const pdf = await job.promise, files = [];
+    for (let n = 1; n <= Math.min(pdf.numPages, most); n++) {
+      tell(n, Math.min(pdf.numPages, most));
+      const page = await pdf.getPage(n), plain = page.getViewport({ scale: 1 }), ops = await page.getOperatorList();
+      // A page that is one scanned picture is drawn no bigger than the scan, so a scan that is too coarse gets the usual warning
+      const scans = ops.argsArray.filter((a, i) => ops.fnArray[i] === lib.OPS.paintImageXObject);
+      const sharp = scans.length === 1 && scans[0][1] ? Math.min(SHARP, scans[0][1], scans[0][2]) : SHARP;
+      const view = page.getViewport({ scale: sharp / Math.min(plain.width, plain.height) }), c = document.createElement('canvas');
+      c.width = Math.round(view.width); c.height = Math.round(view.height);
+      const x = c.getContext('2d');
+      if (!x) throw new Error('no room');
+      await page.render({ canvasContext: x, viewport: view, background: '#fff' }).promise;
+      const blob = await new Promise(done => c.toBlob(done, 'image/jpeg', 0.92));
+      c.width = c.height = 0; page.cleanup();
+      if (!blob) throw new Error('no room');
+      files.push(new File([blob], `${file.name} ${file.size} page ${n}`, { type: 'image/jpeg', lastModified: file.lastModified }));
+    }
+    return { files, left: pdf.numPages - files.length };
+  } catch (e) {
+    throw new Error(e?.name === 'PasswordException' ? `"${file.name}" has a password. Save a copy without one, then add it.` : `"${file.name}" could not be opened. Try scanning it again, or save it as a JPG.`);
+  } finally { job.destroy(); }
+}
+
 // ---------------- pages waiting on this phone
 // iPhones sometimes close a web page while the camera is open, so each page is kept here until it has been sent.
 function store(mode, work) {

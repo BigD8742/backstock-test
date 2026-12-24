@@ -1,5 +1,5 @@
-import { supabaseApi } from './api.js?v=26';   // raise v here, on the next line and in index.html with every update
-import { preparePage, keepPage, forgetPage, keptPages } from './photos.js?v=26';
+import { supabaseApi } from './api.js?v=27';   // raise v here, on the next line and in index.html with every update
+import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=27';
 
 const cfg = window.BSM_CONFIG;
 const $ = (s, el = document) => el.querySelector(s);
@@ -415,10 +415,11 @@ async function sheetsHome(note = '') {
 const MAX_PAGES = 10;
 const showPage = p => { if (p.url) URL.revokeObjectURL(p.url); p.url = URL.createObjectURL(p.whole.blob); return p; };
 const pageWarning = p => p.sideways ? 'This page looks sideways. Turn it so the writing is the right way up.'
+  : p.small && / page \d+$/.test(p.file.name) ? 'This scan is not very sharp. If you can\'t read every bin number, scan it again at 300 dpi.'
   : p.small ? 'This photo is small, so the writing may be hard to read. Take a new one, closer if you can.' : '';
 // The two ways to add a photo. On a phone the first opens the camera; the second opens the photo library.
 const photoInputs = (text, cls, many) => `<label class="${cls} filepick">${text}<input type="file" id="snap" accept="image/*" capture="environment"></label>
-  <label class="plain filepick">Choose from my photos<input type="file" id="pick" accept="image/*"${many ? ' multiple' : ''}></label>`;
+  <label class="plain filepick">${many ? 'Choose photos or a PDF' : 'Choose from my photos'}<input type="file" id="pick" accept="image/*${many ? ',application/pdf,.pdf' : ''}"${many ? ' multiple' : ''}></label>`;
 const wirePhotoInputs = use => ['#snap', '#pick'].forEach(id => { $(id).onchange = ev => { const files = [...ev.target.files]; ev.target.value = ''; if (files.length) use(files); }; });
 
 function photoPages(pages, note = '') {
@@ -430,7 +431,7 @@ function photoPages(pages, note = '') {
     $('#photos').innerHTML = `${message}
       ${n ? `<p class="muted">Tap a page to look closely. Can you read every bin number?</p>
         <div class="pages">${pages.map((p, i) => `<button type="button" data-page="${i}"${pageWarning(p) ? ' class="check-it"' : ''}><img src="${p.url}" alt=""><b>Page ${i + 1}</b><small>${pageWarning(p) ? 'Needs a look' : 'Ready'}</small></button>`).join('')}</div>`
-        : `<div class="card"><b>For a photo that reads well</b><ul class="tips"><li>Lay the sheet flat, in good light.</li><li>Hold the phone straight above it, upright.</li><li>Fill the screen with the page, all four corners showing.</li><li>One photo per page.</li></ul></div>`}
+        : `<div class="card"><b>For a photo that reads well</b><ul class="tips"><li>Lay the sheet flat, in good light.</li><li>Hold the phone straight above it, upright.</li><li>Fill the screen with the page, all four corners showing.</li><li>One photo per page. A scanned PDF can have several pages.</li></ul></div>`}
       <div id="problem"></div>
       ${n < MAX_PAGES ? photoInputs(n ? 'Take the next page' : 'Take a photo', n ? 'plain' : 'go', true) : `<p class="note warn">That's ${MAX_PAGES} pages, the most for one batch. Finish these first.</p>`}
       ${n ? `<button type="button" class="go" id="finish">Read ${n === 1 ? 'this page' : `these ${n} pages`}</button>
@@ -442,16 +443,26 @@ function photoPages(pages, note = '') {
       sendPages(pages);
     };
   };
-  async function add(files) {
+  async function add(chosen) {
+    const files = [], said = [], saying = t => { if (at === screenNo) $('#photos').innerHTML = `<p class="note warn" role="status">${t}</p>`; };
+    let over = 0;
+    unsaved = () => true;
+    for (const f of chosen) {
+      if (!isPdf(f)) { files.push(f); continue; }
+      saying('Opening the PDF…');
+      try { const pdf = await pdfPages(f, MAX_PAGES, (n, all) => saying(`Opening page ${n} of ${all} of the PDF…`)); files.push(...pdf.files); over += pdf.left; }
+      catch (e) { said.push(e.message); }
+      if (at !== screenNo) return;
+    }
     const have = p => files.find(f => f.name === p.file.name && f.size === p.file.size && f.lastModified === p.file.lastModified);
-    const twice = new Set(pages.map(have).filter(Boolean)), fresh = files.filter(f => !twice.has(f)), room = MAX_PAGES - pages.length, said = [];
-    if (twice.size) said.push(twice.size === 1 ? 'One photo was already here, so it was not added again.' : `${twice.size} photos were already here, so they were not added again.`);
-    if (fresh.length > room) said.push(`Only ${MAX_PAGES} pages fit in one batch. ${fresh.length - room} not added.`);
+    const twice = new Set(pages.map(have).filter(Boolean)), fresh = files.filter(f => !twice.has(f)), room = MAX_PAGES - pages.length;
+    if (twice.size) said.push(twice.size === 1 ? 'One page was already here, so it was not added again.' : `${twice.size} pages were already here, so they were not added again.`);
+    over += Math.max(fresh.length - room, 0);
+    if (over) said.push(`Only ${MAX_PAGES} pages fit in one batch. ${over} not added.`);
     const take = fresh.slice(0, room);
     let failed = 0;
-    unsaved = () => true;
     for (const [i, f] of take.entries()) {
-      $('#photos').innerHTML = `<p class="note warn" role="status">Getting ${take.length === 1 ? 'the photo' : `photo ${i + 1} of ${take.length}`} ready…</p>`;
+      saying(`Getting ${take.length === 1 ? 'the page' : `page ${i + 1} of ${take.length}`} ready…`);
       let page;
       try { page = await preparePage(f); } catch { failed++; }
       if (at !== screenNo) return;
