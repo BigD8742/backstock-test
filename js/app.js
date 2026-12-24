@@ -1,4 +1,4 @@
-import { supabaseApi } from './api.js?v=12';   // raise v here and in index.html with every update
+import { supabaseApi } from './api.js?v=13';   // raise v here and in index.html with every update
 
 const cfg = window.BSM_CONFIG;
 const $ = (s, el = document) => el.querySelector(s);
@@ -295,12 +295,26 @@ function fillForm(n, intro, action) {
   });
 }
 
+// Moves or empties a bin. The database refuses a date before the bin's newest change, but staff often enter things late,
+// so the change is saved with that newer date instead. Returns the date used when it differs from the one entered.
+async function runDated(action, args) {
+  try { await api.run(action, args); return null; } catch (e) {
+    if (!/already has a newer change/.test(e.message)) throw e;
+    const [last] = await api.read('recent_changes', `bin_no=eq.${args.p_bin_no}&kind=neq.edited&order=happened_on.desc&limit=1`);
+    if (!last || !(last.happened_on > args.p_on)) throw e;
+    await api.run(action, { ...args, p_on: last.happened_on });
+    return last.happened_on;
+  }
+}
+const lateNote = (did, late) => late.length ? `<p class="note warn" role="status">${did}, but ${late.length === 1 ? 'this bin' : 'these bins'} already had a newer change, so the app used that date: ${
+  late.map(([n, d]) => `<b>${esc(n)}</b> on ${showDate(d)}`).join(', ')}.</p>` : '';
+
 // ---------------------------------------------------------------- move bins (one or a whole storage run)
 // Staff check each bin against its label while moving, so a bin can be fixed (or added) without losing the list.
-function moveBins(no) {
-  const list = new Map();
+function moveBins(no, note = '') {
+  const list = new Map(), late = [];
   let fixing = false;
-  start('Move bins', `${places('Where are they going?', null, 'to')}${dateField('Date moved')}${binField}
+  start('Move bins', `${note}${places('Where are they going?', null, 'to')}${dateField('Date moved')}${binField}
     <p class="muted">Type each bin number. Check what the app shows against the label, and tap <b>Fix</b> if something is wrong.</p><div id="problem"></div>
     <div id="rows"></div><button class="go" id="save" disabled>Move</button>`);
   const at = screenNo, input = $('#bin');
@@ -386,12 +400,12 @@ function moveBins(no) {
       if (!on) throw new Error('Please enter the date.');
       let moved = 0;
       for (const [n, x] of [...list]) {
-        try { await api.run('move_bin', { p_bin_no: n, p_to: to, p_on: on }); list.delete(n); moved++; }
+        try { const used = await runDated('move_bin', { p_bin_no: n, p_to: to, p_on: on }); if (used) late.push([n, used]); list.delete(n); moved++; }
         catch (e) { if (e.signedOut || e.offline) { if (at === screenNo) draw(); throw e; } x.failed = e.message; }
         if (at !== screenNo) return;
       }
       if (moved) toast(`${moved} bin${moved === 1 ? '' : 's'} moved`);
-      if (!list.size) return moveBins();
+      if (!list.size) return moveBins(null, lateNote('Moved', late));
       throw new Error(`${moved} moved, ${list.size} not moved. See the reason under each bin.`);
     });
     if (at === screenNo) draw();
@@ -399,8 +413,8 @@ function moveBins(no) {
 }
 
 // ---------------------------------------------------------------- empty bin
-function emptyBin(no) {
-  start('Empty bin', `${binField}<div id="rest"></div>`);
+function emptyBin(no, note = '') {
+  start('Empty bin', `${note}${binField}<div id="rest"></div>`);
   setBin(no);
   watchBin((b, n) => {
     const rest = $('#rest');
@@ -414,8 +428,8 @@ function emptyBin(no) {
     document.querySelectorAll('input[name=status]').forEach(r => { r.onchange = name; }); name();
     $('#save').onclick = ev => busy(ev.currentTarget, async () => {
       const status = picked('status');
-      await api.run('empty_bin', { p_bin_no: n, p_status: status, p_on: $('#date').value || null });
-      toast(`Bin ${n} marked ${status === 'Empty' ? 'empty' : 'thrown out'}`); emptyBin();
+      const used = await runDated('empty_bin', { p_bin_no: n, p_status: status, p_on: $('#date').value || null });
+      toast(`Bin ${n} marked ${status === 'Empty' ? 'empty' : 'thrown out'}`); emptyBin(null, lateNote('Saved', used ? [[n, used]] : []));
     });
   });
 }
