@@ -61,6 +61,7 @@ export function supabaseApi({ supabaseUrl, publishableKey, env }) {
     read: (table, query = '') => call(`/rest/v1/${table}${query ? '?' + query : ''}`),
     run: (action, args) => call(`/rest/v1/rpc/${action}`, { method: 'POST', body: args }),
     setItemsPerBin: (id, n) => call(`/rest/v1/subcategories?id=eq.${id}`, { method: 'PATCH', body: { items_per_bin: n } }),
+    setLocationName: (code, name) => call(`/rest/v1/locations?code=eq.${code}`, { method: 'PATCH', body: { name } }),
     addLabel: name => call('/rest/v1/special_labels', { method: 'POST', body: { name } }),
     setLabelActive: (id, active) => call(`/rest/v1/special_labels?id=eq.${id}`, { method: 'PATCH', body: { active } }),
     setStaffActive: (id, active) => call(`/rest/v1/staff?id=eq.${id}`, { method: 'PATCH', body: { active } }),

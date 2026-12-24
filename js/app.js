@@ -1,4 +1,4 @@
-import { supabaseApi } from './api.js?v=15';   // raise v here and in index.html with every update
+import { supabaseApi } from './api.js?v=16';   // raise v here and in index.html with every update
 
 const cfg = window.BSM_CONFIG;
 const $ = (s, el = document) => el.querySelector(s);
@@ -697,12 +697,12 @@ async function report(kind) {
 // ---------------------------------------------------------------- account and staff
 function account() {
   start('Account', `<div class="card"><strong>${esc(me.name)}</strong> (${esc(me.initials)})<br><span class="muted">${me.role === 'owner' ? 'Owner' : 'Staff'}</span></div>
-    ${me.role === 'owner' ? button('staff', 'Staff list') + button('perbin', 'Items per bin') + (lists.labels ? button('labels', 'Special labels') : '') : ''}
+    ${me.role === 'owner' ? button('staff', 'Staff list') + button('perbin', 'Items per bin') + (lists.labels ? button('labels', 'Special labels') : '') + button('sites', 'Storage site names') : ''}
     <h2>Change password</h2>
     <form id="f"><div class="field"><label for="pw">New password</label><input id="pw" type="password" autocomplete="new-password" minlength="8" required></div>
       <div id="problem"></div><button class="go">Change password</button></form>
     <h2>This phone</h2>${button('out', 'Sign out')}`);
-  if ($('#staff')) { $('#staff').onclick = staff; $('#perbin').onclick = itemsPerBin; if ($('#labels')) $('#labels').onclick = labelList; }
+  if ($('#staff')) { $('#staff').onclick = staff; $('#perbin').onclick = itemsPerBin; $('#sites').onclick = siteNames; if ($('#labels')) $('#labels').onclick = labelList; }
   $('#f').onsubmit = ev => { ev.preventDefault(); busy($('.go'), async () => { await api.changePassword($('#pw').value); toast('Password changed'); account(); }); };
   $('#out').onclick = async () => { await api.signOut(); me = null; signIn(); };
 }
@@ -747,6 +747,29 @@ async function labelList() {
       <button data-id="${l.id}" data-on="${l.active}">${l.active ? 'Switch off' : 'Switch on'}</button></li>`).join('')}</ul>`;
     document.querySelectorAll('[data-id]').forEach(b => { b.onclick = () => busy(b, async () => { await api.setLabelActive(b.dataset.id, b.dataset.on !== 'true'); labelList(); }); });
   } catch (e) { if (at === screenNo || e.signedOut) showProblem(e, $('#names')); }
+}
+// Owner only: what the offsite storage sites are called. Bins point to the site's code, so a new name shows everywhere.
+function siteNames() {
+  const sites = lists.locations.filter(l => l.is_storage);
+  const at = start('Storage site names', `<p class="muted">A new name shows on every screen and report. The bins stay where they are.</p>
+    <form id="f">${sites.map(l => `<div class="field"><label for="site-${l.code}">Site ${esc(l.code.slice(1))}</label>
+      <input id="site-${l.code}" value="${esc(l.name)}" maxlength="20" autocapitalize="words" autocomplete="off"></div>`).join('')}
+      <div id="problem"></div><button class="go">Save names</button></form>`);
+  const typed = l => $(`#site-${l.code}`).value.trim().replace(/\s+/g, ' ');
+  unsaved = () => sites.some(l => typed(l) !== l.name);
+  $('#f').onsubmit = ev => {
+    ev.preventDefault();
+    busy($('.go'), async () => {
+      const names = new Map(sites.map(l => [l.code, typed(l)])), all = lists.locations.map(l => (names.get(l.code) ?? l.name).toLowerCase());
+      if ([...names.values()].some(n => !n)) throw new Error('A name can\'t be blank.');
+      if (new Set(all).size < all.length) throw new Error('Two locations can\'t have the same name.');
+      for (const l of sites) if (names.get(l.code) !== l.name) await api.setLocationName(l.code, names.get(l.code));
+      lists.locations = await api.read('locations', 'order=sort');
+      if (at !== screenNo) return;
+      if (lists.locations.some(l => names.has(l.code) && names.get(l.code) !== l.name)) throw new Error('Some names were not saved. Please try again.');
+      toast('Names saved'); account();
+    });
+  };
 }
 // Owner only, used now and then: how many items fit in a full bin, one number per subcategory. Used for estimates.
 async function itemsPerBin() {
