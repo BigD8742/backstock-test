@@ -1,4 +1,4 @@
-import { supabaseApi } from './api.js?v=10';   // raise v here and in index.html with every update
+import { supabaseApi } from './api.js?v=11';   // raise v here and in index.html with every update
 
 const cfg = window.BSM_CONFIG;
 const $ = (s, el = document) => el.querySelector(s);
@@ -120,26 +120,43 @@ async function enter() {
 
 // ---------------------------------------------------------------- home
 const WHAT = { filled: 'New', moved: 'Moved', emptied: 'Emptied', disposed: 'Thrown out', edited: 'Edited', counted: 'Counted' };
-async function home() {
+// Whether Latest changes is open on the home screen. Each phone remembers its own choice; closed to start with.
+const OPEN_KEY = 'bsm-latest-open';
+let latestOpen = false;
+try { latestOpen = localStorage.getItem(OPEN_KEY) === '1'; } catch { /* private mode */ }
+function home() {
   section = 'home';
   const at = start('Backstock Manager', `
     <p class="hello">Hi, ${esc(me.name.split(' ')[0])}!</p><p class="muted">What are you doing with a bin?</p>
     <div class="tiles">${[['new', 'New bin', 'A full bin, ready to log'], ['move', 'Move bins', 'To or from storage'],
       ['empty', 'Empty bin', 'To the floor or tossed'], ['edit', 'Look up / Edit', 'Find or fix a bin']].map(([k, t, d]) =>
       `<button data-go="${k}">${icon(k)}<b>${t}</b><small>${d}</small></button>`).join('')}</div>
-    <h2>Latest changes</h2><div id="recent"><p class="muted">Loading…</p></div>
+    <button type="button" id="latest" aria-controls="recent"><b>Latest changes</b><span></span></button><div id="recent"></div>
     <div class="ed">${icon('ed')}<span><b>Ask Ed</b><small>Your inventory assistant. He moves in once counts and reports are done.</small></span></div>`, false);
   const go = { new: newBin, move: moveBins, empty: emptyBin, edit: editBin };
   document.querySelectorAll('[data-go]').forEach(b => { b.onclick = () => go[b.dataset.go](); });
+  const show = () => {
+    $('#latest').setAttribute('aria-expanded', latestOpen); $('#latest span').textContent = latestOpen ? 'Hide ▴' : 'Show ▾';
+    $('#recent').innerHTML = latestOpen ? '<p class="muted">Loading…</p>' : '';
+    if (latestOpen) latestChanges(at);
+  };
+  $('#latest').onclick = () => {
+    latestOpen = !latestOpen;
+    try { localStorage.setItem(OPEN_KEY, latestOpen ? '1' : '0'); } catch { /* private mode */ }
+    show();
+  };
+  show();
+}
+async function latestChanges(at) {
   try {
     const rows = await api.read('recent_changes', 'kind=neq.counted&order=entered_at.desc,id.desc&limit=15');
-    if (at !== screenNo) return;
+    if (at !== screenNo || !latestOpen) return;
     $('#recent').innerHTML = rows.length ? `<ul class="list">${rows.map(r => `<li>${icon(KIND_ICON[r.kind])}<span><b>${esc(r.bin_no)}</b> ${WHAT[r.kind]}${
       r.kind === 'moved' ? ` to ${esc(r.to_name)}` : ''}<small>${esc(r.subcategory || 'Empty bin')}</small></span>
       <small>${showDate(r.happened_on)}<br>${esc(r.initials)}</small></li>`).join('')}</ul>${rows.length > 5 ? button('more', 'Show more') : ''}` : '<p class="muted">Nothing yet.</p>';
     if ($('#more')) { const extra = [...document.querySelectorAll('#recent li')].slice(5); extra.forEach(l => { l.hidden = true; });
       $('#more').onclick = () => { extra.forEach(l => { l.hidden = false; }); $('#more').remove(); }; }
-  } catch (e) { if (at === screenNo || e.signedOut) showProblem(e, $('#recent')); }
+  } catch (e) { if ((at === screenNo && latestOpen) || e.signedOut) showProblem(e, $('#recent')); }
 }
 
 // ---------------------------------------------------------------- form pieces

@@ -26,6 +26,11 @@ main { max-width: 540px; margin: 0 auto; padding: 18px 14px calc(130px + env(saf
 h2 { font: 700 20px/1.25 var(--serif); margin: 28px 0 10px; }
 .muted { color: var(--muted); font-size: 15px; }
 
+#latest { width: 100%; min-height: 56px; margin: 24px 0 10px; padding: 0 16px; display: flex; align-items: center; justify-content: space-between; background: var(--card); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); font: inherit; color: inherit; }
+#latest b { font: 700 19px/1.2 var(--serif); }
+#latest span { color: var(--muted); font-size: 15px; font-weight: 700; }
+#recent { margin-bottom: 18px; }
+
 /* The bar at the bottom of every screen */
 #nav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 4; display: flex; justify-content: center; gap: 6px; padding: 6px 10px calc(6px + env(safe-area-inset-bottom)); background: #fff; border-top: 1px solid var(--line); box-shadow: 0 -4px 16px #3d3b3e1a; }
 #nav button { flex: 1; max-width: 176px; min-height: 58px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; border: 0; border-radius: 14px; background: none; color: var(--muted); font: inherit; font-size: 15px; font-weight: 700; }
