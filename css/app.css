@@ -116,6 +116,8 @@ ul.list li > span:not(.ic) { flex: 1; min-width: 0; }
 ul.list li > small { text-align: right; flex: none; }
 ul.list li button { min-height: 44px; border: 1.5px solid var(--edge); background: #fff; border-radius: 12px; font: inherit; font-size: 15px; font-weight: 600; padding: 0 12px; color: inherit; white-space: nowrap; }
 ul.list small { display: block; color: var(--muted); font-size: 14px; }
+ul.list li button.x { min-width: 44px; padding: 0; color: var(--muted); }
+ul.list li small .dot { display: inline-block; width: 13px; height: 13px; margin-right: 5px; vertical-align: -1px; }
 .list label { margin: 0; flex: 1; }
 .list input.qty { width: 84px; flex: none; text-align: center; font-size: 20px; font-weight: 700; }
 .savebar { position: sticky; bottom: calc(71px + env(safe-area-inset-bottom)); background: var(--bg); padding: 12px 0; }

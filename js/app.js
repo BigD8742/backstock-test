@@ -1,4 +1,4 @@
-import { supabaseApi } from './api.js?v=9';   // raise v here and in index.html with every update
+import { supabaseApi } from './api.js?v=10';   // raise v here and in index.html with every update
 
 const cfg = window.BSM_CONFIG;
 const $ = (s, el = document) => el.querySelector(s);
@@ -255,32 +255,82 @@ function fillForm(n, intro, action) {
 }
 
 // ---------------------------------------------------------------- move bins (one or a whole storage run)
+// Staff check each bin against its label while moving, so a bin can be fixed (or added) without losing the list.
 function moveBins(no) {
   const list = new Map();
+  let fixing = false;
   start('Move bins', `${places('Where are they going?', null, 'to')}${dateField('Date moved')}${binField}
-    <p class="muted">Type each bin number. They add to the list below.</p><div id="problem"></div>
+    <p class="muted">Type each bin number. Check what the app shows against the label, and tap <b>Fix</b> if something is wrong.</p><div id="problem"></div>
     <div id="rows"></div><button class="go" id="save" disabled>Move</button>`);
   const at = screenNo, input = $('#bin');
   unsaved = () => list.size > 0;
   const draw = () => {
+    if (fixing) return;
     const ready = [...list.values()].filter(x => !x.failed).length;
-    $('#rows').innerHTML = list.size ? `<ul class="list" style="margin-bottom:14px">${[...list].map(([n, x]) =>
-      `<li><span><b>${n}</b> ${esc(x.bin.subcategory || 'Empty bin')}<small>${x.failed ? `<span class="err">${esc(x.failed)}</span>` : `now in ${esc(x.bin.location || 'no location')}`}</small></span><button data-drop="${n}">Remove</button></li>`).join('')}</ul>` : '';
+    $('#rows').innerHTML = list.size ? `<ul class="list" style="margin-bottom:14px">${[...list].reverse().map(([n, { bin: b, failed }]) =>
+      `<li><span><b>${n}</b> ${esc(b.subcategory || 'Empty bin')}${b.status === 'Active' ? `<small>${b.first_out ? '⭐ ' : ''}<i class="dot" style="background:${COLORS[b.label_color] || 'none'}"></i>${esc(b.label_color || 'No color')} · packed ${showDate(b.packed_on)}</small>${
+        b.labels?.length ? `<small>${b.labels.map(esc).join(', ')}</small>` : ''}` : ''}<small>${failed ? `<span class="err">${esc(failed)}</span>` : `now in ${esc(b.location || 'no location')}`}</small></span>
+        <button data-fix="${n}">Fix</button><button class="x" data-drop="${n}" aria-label="Take bin ${n} off the list">✕</button></li>`).join('')}</ul>` : '';
     document.querySelectorAll('[data-drop]').forEach(b => { b.onclick = () => { list.delete(b.dataset.drop); draw(); }; });
+    document.querySelectorAll('[data-fix]').forEach(b => { b.onclick = () => fix(b.dataset.fix, list.get(b.dataset.fix).bin); });
     const to = lists.locations.find(l => l.code === picked('to'));
     const s = $('#save');
     if (s.textContent !== 'Saving…') { s.disabled = !list.size; s.textContent = list.size ? `Move ${ready || list.size} bin${(ready || list.size) === 1 ? '' : 's'}${to ? ` to ${to.name.replace('Offsite Storage', 'Offsite')}` : ''}` : 'Move'; }
   };
+  // Sets the move screen aside, shows the bin's details, then brings the move screen back just as it was
+  const fix = (n, b) => {
+    if ($('#save').textContent === 'Saving…') return;
+    const held = document.createDocumentFragment(), full = b?.status === 'Active', title = `${full ? 'Fix' : b ? 'Fill' : 'Add'} bin ${n}`;
+    held.append(...main.childNodes);
+    fixing = true;
+    header(title, true);
+    main.innerHTML = `<div id="rest"><p class="muted">Copy what is written on the bin. ${b ? '' : 'For the location, pick where it was <b>before</b> this move. '}You go back to your move list after saving.</p>
+      ${detailFields(b || {}, !b?.location_code)}<div id="refilled"></div><div id="problem"></div><button class="go" id="save">Save and go back to the list</button></div>`;
+    scrollTo(0, 0);
+    wireDetails();
+    const typed = unsaved;
+    unsaved = () => list.size > 0 || typed();
+    const close = () => {
+      if (!fixing || at !== screenNo) return;
+      fixing = false;
+      main.replaceChildren(held); header('Move bins', true);
+      unsaved = () => list.size > 0;
+      $('#problem').innerHTML = ''; draw();
+    };
+    $('#back').onclick = () => { if (!typed() || confirm('Leave without saving?')) close(); };
+    // A newer date than the app has usually means the bin was refilled, so ask
+    if (full && lists.labels) $('#date').onchange = () => {
+      const newer = $('#date').value > b.packed_on;
+      if (newer !== !!$('#again')) $('#refilled').innerHTML = newer ? '<label class="check"><input type="checkbox" id="again"> The bin was emptied and refilled</label>' : '';
+    };
+    $('#save').onclick = ev => busy(ev.currentTarget, async () => {
+      const d = details(n, b || {}, b?.location_code || picked('loc'));
+      await api.run(!full ? 'fill_bin' : $('#again')?.checked ? 'refill_bin' : 'edit_bin', d);
+      toast(`Bin ${n} saved`);
+      if (at !== screenNo) return;
+      let now = null;
+      try { now = await findBin(n); } catch (e) { if (e.signedOut) throw e; }
+      if (at !== screenNo) return;
+      if (now) list.set(n, { bin: now }); else list.delete(n);
+      close();
+      if (!now) showProblem(new Error(`Bin ${n} was saved, but the signal dropped. Type it in again to move it.`));
+    });
+  };
   const add = async n => {
+    if (fixing) return;
     $('#problem').innerHTML = '';
     if (list.has(n)) return showProblem(new Error(`Bin ${n} is already on the list.`));
     try {
       const b = await findBin(n);
-      if (at !== screenNo) return;
-      if (!b) return showProblem(new Error(`Bin ${n} is not in the app yet. Add it with New bin.`));
+      if (at !== screenNo || fixing) return;
+      if (!b) {
+        $('#problem').innerHTML = `<p class="note warn">Bin ${n} is not in the app yet. Check the number.</p>${button('addNew', `Number is right, add bin ${n}`)}`;
+        $('#addNew').onclick = () => fix(n, null);
+        return;
+      }
       if (b.status === 'Disposed') return showProblem(new Error(`Bin ${n} was thrown out.`));
       list.set(n, { bin: b }); draw();
-    } catch (e) { if (at === screenNo || e.signedOut) showProblem(e); }
+    } catch (e) { if ((at === screenNo && !fixing) || e.signedOut) showProblem(e); }
   };
   input.oninput = () => {
     input.value = input.value.replace(/\D/g, '');
