@@ -1,4 +1,4 @@
-import { supabaseApi } from './api.js?v=6';   // raise v here and in index.html with every update
+import { supabaseApi } from './api.js?v=7';   // raise v here and in index.html with every update
 
 const cfg = window.BSM_CONFIG;
 const $ = (s, el = document) => el.querySelector(s);
@@ -8,6 +8,8 @@ const COLORS = { Orange: '#f08a24', Green: '#4aa564', White: '#fff', Yellow: '#f
 
 // Small line drawings of a storage bin and what happens to it
 const BIN = 'M5 13h22l-2.2 13H7.200z';
+// a storage unit with its number on the door
+const unit = n => `<path d="M3 13L16 4l13 9v15H3z"/><path d="M8 28V15h16v13"/><path d="${['M14.500 19.500l2-1.500v7', 'M14 19.300q2-2.300 4 0 .5 1.500-4 5.700h4.300', 'M14 18.300h4l-2.300 2.500q2.800 0 2.500 2.200-1 2.600-4.400 1.500'][n - 1]}"/>`;
 const ICONS = {
   new: `<path d="${BIN}"/><path d="M16 2.500v7M12.500 6h7"/><path d="M12 19.500h8"/>`,
   move: '<path d="M1.500 10h15l-1.500 12H3z"/><path d="M20.500 16h10M26.500 12l4 4-4 4"/>',
@@ -17,6 +19,10 @@ const ICONS = {
   onhand: '<path d="M5 9l11-5 11 5v14l-11 5-11-5zM5 9l11 5 11-5M16 14v14"/>',
   summary: '<path d="M5 27h22M9 27V17M16 27V6M23 27V12"/>',
   checklist: '<path d="M5 8l2.500 2.500L12 6M5 20l2.500 2.500L12 18M17 9h10M17 21h10"/>',
+  // one picture per location
+  BR: '<path d="M5 4v24M27 4v24M5 14h22M5 25h22"/><path d="M9 8h6v6H9zM18 19h6v6h-6z"/>',
+  O1: unit(1), O2: unit(2), O3: unit(3),
+  FL: '<path d="M5 28V7h22v21M2 28h6M24 28h6"/><path d="M11 7v3l-3 3v8h6v-8zM21 7v3l-3 3v8h6v-8z"/>',
 };
 const icon = kind => `<span class="ic ${kind}" aria-hidden="true"><svg viewBox="0 0 32 32">${ICONS[kind]}</svg></span>`;
 const KIND_ICON = { filled: 'new', moved: 'move', emptied: 'empty', disposed: 'empty', edited: 'edit', counted: 'edit' };
@@ -348,6 +354,11 @@ function editBin(no) {
 }
 
 // ---------------------------------------------------------------- count
+const placeIcon = code => icon(ICONS[code] ? code : 'checklist');
+// The colored heading of a count: where, how many counted, how many still missing
+const banner = (code, seen, missing) => `<div class="banner ${esc(code)}">${placeIcon(code)}<div><strong>${esc(placeName(code))}</strong>
+  <div id="progress">${seen == null ? 'Loading…' : `${plural(seen, 'bin')} counted · ${missing} still to find`}</div>
+  <div class="bar"><i style="width:${seen ? Math.round(100 * seen / (seen + missing)) : 0}%"></i></div></div></div>`;
 const placeName = code => lists.locations.find(l => l.code === code)?.name || 'No location';
 const storeDate = t => showDate(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(t)));
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
@@ -369,9 +380,9 @@ async function countHome() {
   const open = rows.filter(r => !r.finished_at), done = rows.filter(r => r.finished_at).slice(0, 8);
   $('#spots').innerHTML = `<div class="rows">${lists.locations.filter(l => l.active).map(l => {
     const o = open.find(r => r.location_code === l.code);
-    return `<button data-spot="${l.code}">${icon('checklist')}<span><b>${esc(l.name)}</b><small>${o ? `In progress, started ${showDate(o.counted_on)} by ${esc(o.counted_by)}` : 'Start a count'}</small></span></button>`;
+    return `<button data-spot="${l.code}">${placeIcon(l.code)}<span><b>${esc(l.name)}</b><small>${o ? `Started ${showDate(o.counted_on)} by ${esc(o.counted_by)}` : 'Start a count'}</small>${o ? '<em class="going">In progress</em>' : ''}</span></button>`;
   }).join('')}</div>${done.length ? `<h2>Finished counts</h2><ul class="list">${done.map(r =>
-    `<li><span><b>${esc(placeName(r.location_code))}</b><small>${storeDate(r.finished_at)} · ${plural(r.counted, 'bin')} · ${r.missing.length} missing</small></span><button data-done="${r.id}">Open</button></li>`).join('')}</ul>` : ''}`;
+    `<li>${placeIcon(r.location_code)}<span><b>${esc(placeName(r.location_code))}</b><small>${storeDate(r.finished_at)} · ${plural(r.counted, 'bin')}</small><em class="${r.missing.length ? 'miss' : 'ok'}">${r.missing.length ? `${r.missing.length} missing` : 'All found'}</em></span><button data-done="${r.id}">Open</button></li>`).join('')}</ul>` : ''}`;
   document.querySelectorAll('[data-spot]').forEach(b => { b.onclick = async () => {
     if (b.disabled) return;
     b.disabled = true;
@@ -390,8 +401,7 @@ async function countState(c) {
 }
 
 function counting(c) {
-  const here = placeName(c.location_code);
-  const at = start('Count', `<div class="card"><strong>${esc(here)}</strong><div id="progress" class="muted">Loading…</div></div>
+  const at = start('Count', `${banner(c.location_code)}
     ${binField}<div id="rest"></div><div id="counted"></div>${button('review', 'See what is missing')}`);
   $('#back').onclick = countHome;
   $('#review').onclick = () => countReview(c);
@@ -401,9 +411,9 @@ function counting(c) {
       const now = await countState(c);
       if (at !== screenNo) return;
       state = now;
-      $('#progress').textContent = `${plural(state.seen.length, 'bin')} counted · ${state.missing.length} still to find`;
+      $('.banner').outerHTML = banner(c.location_code, state.seen.length, state.missing.length);
       $('#counted').innerHTML = state.seen.length ? `<h2>Just counted</h2><ul class="list">${state.seen.slice(0, 5).map(b =>
-        `<li><span><b>${esc(b.bin_no)}</b> ${esc(b.subcategory || 'Empty bin')}</span><button data-undo="${esc(b.bin_no)}">Remove</button></li>`).join('')}</ul>` : '';
+        `<li><i class="done" aria-hidden="true">✓</i><span><b>${esc(b.bin_no)}</b> ${esc(b.subcategory || 'Empty bin')}</span><button data-undo="${esc(b.bin_no)}">Remove</button></li>`).join('')}</ul>` : '';
       document.querySelectorAll('[data-undo]').forEach(u => { u.onclick = () => busy(u, async () => {
         await api.run('uncount_bin', { p_session: c.id, p_bin_no: u.dataset.undo }); toast(`Bin ${u.dataset.undo} taken off the count`); await refresh();
       }); });
@@ -445,9 +455,9 @@ async function countReview(c) {
   try { state = await countState(c); } catch (e) { if (at === screenNo || e.signedOut) showProblem(e, main); return; }
   if (at !== screenNo) return;
   const m = state.missing;
-  main.innerHTML = `<div class="card"><strong>${esc(placeName(c.location_code))}</strong><div class="muted">${plural(state.seen.length, 'bin')} counted · ${m.length} missing</div></div>
+  main.innerHTML = `${banner(c.location_code, state.seen.length, m.length)}
     ${m.length ? `<p>The app says these full bins are here, but nobody has counted them.</p><ul class="list">${m.map(b =>
-      `<li><span><b>${esc(b.bin_no)}</b> ${esc(b.subcategory)}<small>${esc(b.label_color || '')} · packed ${showDate(b.packed_on)}</small></span><button data-fix="${esc(b.bin_no)}">Sort out</button></li>`).join('')}</ul>${button('print', 'Print this list')}`
+      `<li><i class="dot big" style="background:${COLORS[b.label_color] || '#fff'}"></i><span><b>${esc(b.bin_no)}</b> ${esc(b.subcategory)}<small>${esc(b.label_color || '')} · packed ${showDate(b.packed_on)}</small></span><button data-fix="${esc(b.bin_no)}">Sort out</button></li>`).join('')}</ul>${button('print', 'Print this list')}`
     : `<p class="note good">${state.seen.length ? 'Every full bin was found.' : 'No bins are expected here.'}</p>`}
     ${button('more', 'Keep counting')}<h2>Done?</h2><div id="problem"></div>
     <button class="go" id="finish"${state.seen.length ? '' : ' disabled'}>${m.length ? `Finish with ${m.length} missing` : 'Finish count'}</button>${button('cancel', 'Throw away this count')}`;
