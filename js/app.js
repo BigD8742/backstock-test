@@ -1,4 +1,4 @@
-import { supabaseApi } from './api.js?v=16';   // raise v here and in index.html with every update
+import { supabaseApi } from './api.js?v=17';   // raise v here and in index.html with every update
 
 const cfg = window.BSM_CONFIG;
 const $ = (s, el = document) => el.querySelector(s);
@@ -144,10 +144,23 @@ async function enter() {
 
 // ---------------------------------------------------------------- home
 const WHAT = { filled: 'New', moved: 'Moved', emptied: 'Emptied', disposed: 'Thrown out', edited: 'Edited', counted: 'Counted' };
-// Whether Latest changes is open on the home screen. Each phone remembers its own choice; closed to start with.
-const OPEN_KEY = 'bsm-latest-open';
-let latestOpen = false;
-try { latestOpen = localStorage.getItem(OPEN_KEY) === '1'; } catch { /* private mode */ }
+// A bar that opens and closes a list. Each phone remembers its own choice; closed to start with.
+const LATEST = 'bsm-latest-open', FINISHED = 'bsm-finished-open', folds = {};
+const isOpen = key => { try { folds[key] ??= localStorage.getItem(key) === '1'; } catch { /* private mode */ } return !!folds[key]; };
+const foldBar = (id, title, box) => `<button type="button" class="fold" id="${id}" aria-controls="${box}"><b>${title}</b><span></span></button><div id="${box}" class="folded"></div>`;
+function wireFold(id, box, key, draw) {
+  const show = () => {
+    $(`#${id}`).setAttribute('aria-expanded', isOpen(key)); $(`#${id} span`).textContent = isOpen(key) ? 'Hide ▴' : 'Show ▾';
+    $(`#${box}`).innerHTML = '';
+    if (isOpen(key)) draw();
+  };
+  $(`#${id}`).onclick = () => {
+    folds[key] = !isOpen(key);
+    try { localStorage.setItem(key, folds[key] ? '1' : '0'); } catch { /* private mode */ }
+    show();
+  };
+  show();
+}
 function home() {
   section = 'home';
   const at = start('Backstock Manager', `
@@ -155,32 +168,22 @@ function home() {
     <div class="tiles">${[['new', 'New bin', 'A full bin, ready to log'], ['move', 'Move bins', 'To or from storage'],
       ['empty', 'Empty bin', 'To the floor or tossed'], ['edit', 'Look up / Edit', 'Find or fix a bin']].map(([k, t, d]) =>
       `<button data-go="${k}">${icon(k)}<b>${t}</b><small>${d}</small></button>`).join('')}</div>
-    <button type="button" id="latest" aria-controls="recent"><b>Latest changes</b><span></span></button><div id="recent"></div>
+    ${foldBar('latest', 'Latest changes', 'recent')}
     <div class="ed">${icon('ed')}<span><b>Ask Ed</b><small>Your inventory assistant. He moves in once counts and reports are done.</small></span></div>`, false);
   const go = { new: newBin, move: moveBins, empty: emptyBin, edit: editBin };
   document.querySelectorAll('[data-go]').forEach(b => { b.onclick = () => go[b.dataset.go](); });
-  const show = () => {
-    $('#latest').setAttribute('aria-expanded', latestOpen); $('#latest span').textContent = latestOpen ? 'Hide ▴' : 'Show ▾';
-    $('#recent').innerHTML = latestOpen ? '<p class="muted">Loading…</p>' : '';
-    if (latestOpen) latestChanges(at);
-  };
-  $('#latest').onclick = () => {
-    latestOpen = !latestOpen;
-    try { localStorage.setItem(OPEN_KEY, latestOpen ? '1' : '0'); } catch { /* private mode */ }
-    show();
-  };
-  show();
+  wireFold('latest', 'recent', LATEST, () => { $('#recent').innerHTML = '<p class="muted">Loading…</p>'; latestChanges(at); });
 }
 async function latestChanges(at) {
   try {
     const rows = await api.read('recent_changes', 'kind=neq.counted&order=entered_at.desc,id.desc&limit=15');
-    if (at !== screenNo || !latestOpen) return;
+    if (at !== screenNo || !isOpen(LATEST)) return;
     $('#recent').innerHTML = rows.length ? `<ul class="list">${rows.map(r => `<li>${icon(KIND_ICON[r.kind])}<span><b>${esc(r.bin_no)}</b> ${WHAT[r.kind]}${
       r.kind === 'moved' ? ` to ${esc(r.to_name)}` : ''}<small>${esc(r.subcategory || 'Empty bin')}</small></span>
       <small>${showDate(r.happened_on)}<br>${esc(r.initials)}</small></li>`).join('')}</ul>${rows.length > 5 ? button('more', 'Show more') : ''}` : '<p class="muted">Nothing yet.</p>';
     if ($('#more')) { const extra = [...document.querySelectorAll('#recent li')].slice(5); extra.forEach(l => { l.hidden = true; });
       $('#more').onclick = () => { extra.forEach(l => { l.hidden = false; }); $('#more').remove(); }; }
-  } catch (e) { if ((at === screenNo && latestOpen) || e.signedOut) showProblem(e, $('#recent')); }
+  } catch (e) { if ((at === screenNo && isOpen(LATEST)) || e.signedOut) showProblem(e, $('#recent')); }
 }
 
 // ---------------------------------------------------------------- form pieces
@@ -489,8 +492,10 @@ async function countHome() {
   section = 'count';
   const at = start('Backstock Manager', `<p class="hello">Count</p><p class="muted">Pick a location, then type each bin you find.</p>
     <div id="problem"></div><div id="spots"><p class="muted">Loading…</p></div>`, false);
-  let rows;
-  try { rows = await api.read('count_sessions', 'cancelled=is.false&order=finished_at.desc&limit=15'); }   // open counts come first
+  let rows, shown = 8;
+  // Open counts come first (5 at most, one per location), then the newest finished ones, plus one more to know if there are older
+  const load = () => api.read('count_sessions', `cancelled=is.false&order=finished_at.desc,id.desc&limit=${shown + 6}`);
+  try { rows = await load(); }
   catch (e) {
     if (at !== screenNo && !e.signedOut) return;
     if (e.status !== 400) return showProblem(e, $('#spots'));
@@ -499,20 +504,34 @@ async function countHome() {
     $('#list').onclick = () => report('checklist'); return;
   }
   if (at !== screenNo) return;
-  const open = rows.filter(r => !r.finished_at), done = rows.filter(r => r.finished_at).slice(0, 8);
+  const open = rows.filter(r => !r.finished_at), finished = () => rows.filter(r => r.finished_at);
   // Counts are for bins in storage; the floor holds loose items, so it isn't offered
   $('#spots').innerHTML = `<div class="rows">${lists.locations.filter(l => l.active && l.code !== 'FL').map(l => {
     const o = open.find(r => r.location_code === l.code);
     return `<button data-spot="${l.code}">${placeIcon(l.code)}<span><b>${esc(l.name)}</b><small>${o ? `Started ${showDate(o.counted_on)} by ${esc(o.counted_by)}` : 'Start a count'}</small>${o ? '<em class="going">In progress</em>' : ''}</span></button>`;
-  }).join('')}</div>${done.length ? `<h2>Finished counts</h2><ul class="list">${done.map(r =>
-    `<li>${placeIcon(r.location_code)}<span><b>${esc(placeName(r.location_code))}</b><small>${storeDate(r.finished_at)} · ${plural(r.counted, 'bin')}</small><em class="${r.missing.length ? 'miss' : 'ok'}">${r.missing.length ? `${r.missing.length} missing` : 'All found'}</em></span><button data-done="${r.id}">Open</button></li>`).join('')}</ul>` : ''}`;
+  }).join('')}</div>${finished().length ? foldBar('finished', 'Finished counts', 'past') : ''}`;
   document.querySelectorAll('[data-spot]').forEach(b => { b.onclick = async () => {
     if (b.disabled) return;
     b.disabled = true;
     try { const id = await api.run('start_count', { p_location: b.dataset.spot }); if (at === screenNo) counting({ id, location_code: b.dataset.spot }); }
     catch (e) { if (at === screenNo || e.signedOut) showProblem(e); } finally { b.disabled = false; }
   }; });
-  document.querySelectorAll('[data-done]').forEach(b => { b.onclick = () => countResult(rows.find(r => String(r.id) === b.dataset.done)); });
+  const drawPast = () => {
+    const done = finished();
+    $('#past').innerHTML = `<ul class="list">${done.slice(0, shown).map(r =>
+      `<li>${placeIcon(r.location_code)}<span><b>${esc(placeName(r.location_code))}</b><small>${storeDate(r.finished_at)} · ${plural(r.counted, 'bin')}</small><em class="${r.missing.length ? 'miss' : 'ok'}">${r.missing.length ? `${r.missing.length} missing` : 'All found'}</em></span><button data-done="${r.id}">Open</button></li>`).join('')}</ul>
+      <div id="pastproblem"></div>${done.length > shown ? button('older', 'Show older') : ''}`;
+    document.querySelectorAll('[data-done]').forEach(b => { b.onclick = () => countResult(rows.find(r => String(r.id) === b.dataset.done)); });
+    if ($('#older')) $('#older').onclick = async ev => {
+      ev.currentTarget.disabled = true; shown += 8;
+      try { rows = await load(); if (at === screenNo && isOpen(FINISHED)) drawPast(); }
+      catch (e) {
+        shown -= 8;
+        if ((at === screenNo && $('#older')) || e.signedOut) { showProblem(e, $('#pastproblem')); if ($('#older')) $('#older').disabled = false; }
+      }
+    };
+  };
+  if ($('#finished')) wireFold('finished', 'past', FINISHED, drawPast);
 }
 
 // What this count has seen, and the full bins the app expects here that nobody has seen yet
