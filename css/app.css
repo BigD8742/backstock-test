@@ -57,6 +57,13 @@ em.going { background: #fbecc8; color: #5f3d00; }
 em.miss, em.ok, em.going { display: inline-block; margin-top: 4px; padding: 2px 10px; border-radius: 99px; font-style: normal; font-size: 14px; font-weight: 700; }
 em.miss { background: #fbe3de; color: #7d1a11; } em.ok { background: #d5e8e4; color: #184a43; }
 
+/* The eye in a password box */
+.pw { position: relative; display: block; }
+.pw input { padding-right: 60px; }
+#eye { position: absolute; right: 2px; top: 0; bottom: 0; width: 54px; border: 0; background: none; color: var(--muted); padding: 0; }
+#eye svg { width: 28px; height: 28px; display: block; margin: auto; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+#eye[aria-pressed="true"] .slash { display: none; }
+
 /* The logo picture has a white background; multiply lets the page color show through */
 .logo { display: block; width: 230px; height: auto; margin: 14px auto 26px; mix-blend-mode: multiply; }
 .papertop .logo { float: right; width: 104px; margin: 0 0 6px 12px; }

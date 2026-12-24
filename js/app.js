@@ -1,4 +1,4 @@
-import { supabaseApi } from './api.js?v=17';   // raise v here and in index.html with every update
+import { supabaseApi } from './api.js?v=18';   // raise v here and in index.html with every update
 
 const cfg = window.BSM_CONFIG;
 const $ = (s, el = document) => el.querySelector(s);
@@ -107,16 +107,25 @@ addEventListener('pageshow', checkVersion);
 checkVersion();
 
 // ---------------------------------------------------------------- sign in
+// The eye inside a password box shows or hides what was typed. It always starts hidden, and hides again on submit.
+const eye = `<button type="button" id="eye" aria-label="Show password" aria-pressed="false"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M3 16s5-9 13-9 13 9 13 9-5 9-13 9S3 16 3 16z"/><circle cx="16" cy="16" r="4"/><path class="slash" d="M6 27L26 5"/></svg></button>`;
+function wireEye() {
+  const set = on => { $('#pw').type = on ? 'text' : 'password'; $('#eye').setAttribute('aria-pressed', on); $('#eye').setAttribute('aria-label', on ? 'Hide password' : 'Show password'); };
+  $('#eye').onpointerdown = ev => ev.preventDefault();   // keeps the keyboard open
+  $('#eye').onclick = () => set($('#pw').type === 'password');
+  $('#f').addEventListener('submit', () => set(false));
+}
 function signIn(message) {
   start('Backstock Manager', `
     ${LOGO}
     <form id="f">
       <div id="problem">${message ? problem(message) : ''}</div>
       <div class="field"><label for="email">Email</label><input id="email" type="email" autocomplete="username" autocapitalize="off" required></div>
-      <div class="field"><label for="pw">Password</label><input id="pw" type="password" autocomplete="current-password" required></div>
+      <div class="field"><label for="pw">Password</label><span class="pw"><input id="pw" type="password" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="current-password" required>${eye}</span></div>
       <button class="go">Sign in</button>
       <p class="muted">You stay signed in on this phone. Forgot your password? Ask the owner to set a new one.</p>
     </form>`, false);
+  wireEye();
   $('#f').onsubmit = ev => {
     ev.preventDefault();
     busy($('.go'), async () => { await api.signIn($('#email').value.trim().toLowerCase(), $('#pw').value); await enter(); });
@@ -718,10 +727,11 @@ function account() {
   start('Account', `<div class="card"><strong>${esc(me.name)}</strong> (${esc(me.initials)})<br><span class="muted">${me.role === 'owner' ? 'Owner' : 'Staff'}</span></div>
     ${me.role === 'owner' ? button('staff', 'Staff list') + button('perbin', 'Items per bin') + (lists.labels ? button('labels', 'Special labels') : '') + button('sites', 'Storage site names') : ''}
     <h2>Change password</h2>
-    <form id="f"><div class="field"><label for="pw">New password</label><input id="pw" type="password" autocomplete="new-password" minlength="8" required></div>
+    <form id="f"><div class="field"><label for="pw">New password</label><span class="pw"><input id="pw" type="password" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="new-password" minlength="8" required>${eye}</span></div>
       <div id="problem"></div><button class="go">Change password</button></form>
     <h2>This phone</h2>${button('out', 'Sign out')}`);
   if ($('#staff')) { $('#staff').onclick = staff; $('#perbin').onclick = itemsPerBin; $('#sites').onclick = siteNames; if ($('#labels')) $('#labels').onclick = labelList; }
+  wireEye();
   $('#f').onsubmit = ev => { ev.preventDefault(); busy($('.go'), async () => { await api.changePassword($('#pw').value); toast('Password changed'); account(); }); };
   $('#out').onclick = async () => { await api.signOut(); me = null; signIn(); };
 }
