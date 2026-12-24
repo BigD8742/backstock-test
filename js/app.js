@@ -1,5 +1,5 @@
-import { supabaseApi } from './api.js?v=27';   // raise v here, on the next line and in index.html with every update
-import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=27';
+import { supabaseApi } from './api.js?v=28';   // raise v here, on the next line and in index.html with every update
+import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=28';
 
 const cfg = window.BSM_CONFIG;
 const $ = (s, el = document) => el.querySelector(s);
@@ -136,6 +136,11 @@ function signIn(message) {
   };
 }
 // null = this database doesn't have setup file 0003 yet: the app works, without labels and refill
+// Seasons in the paper code card's order, and A to Z inside each one. Dashes and slashes don't count, so "Dresses -Maxi" comes before "Dresses - Short".
+const readSubs = async () => {
+  const subs = await api.read('subcategories', 'order=sort'), seasons = [...new Set(subs.map(s => s.season))], plain = s => s.name.replace(/[^a-z0-9]+/gi, ' ');
+  return subs.sort((a, b) => seasons.indexOf(a.season) - seasons.indexOf(b.season) || plain(a).localeCompare(plain(b)));
+};
 const readLabels = () => api.read('special_labels', 'order=name').catch(e => { if (e.status === 404) return null; throw e; });
 // false until the database has setup file 0006
 const hasSheets = () => api.read('scan_batches_now', 'limit=1').then(() => true, e => { if (e.status === 404) return false; throw e; });
@@ -149,7 +154,7 @@ async function enter() {
     const [person] = await api.read('staff', `user_id=eq.${api.userId()}`);
     if (!person || !person.active) { await api.signOut(); return signIn('This login is not on the active staff list. Ask the owner to add you.'); }
     const [locations, colors, subcategories, labels, sheets, requests, reader] = await Promise.all([
-      api.read('locations', 'order=sort'), api.read('label_colors', 'order=sort'), api.read('subcategories', 'order=sort'), readLabels(), hasSheets(), hasRequests(), hasReader()]);
+      api.read('locations', 'order=sort'), api.read('label_colors', 'order=sort'), readSubs(), readLabels(), hasSheets(), hasRequests(), hasReader()]);
     me = person; lists = { locations, colors, subcategories, labels, sheets, requests, reader };
     home();
   } catch (e) {
@@ -230,7 +235,7 @@ const labelBoxes = (has = []) => {
 // Holidays and clothing types already have a subcategory, which keeps those bins together in reports
 const subLike = text => {
   const words = text.toLowerCase().split(' ').filter(w => w.length > 4);
-  return lists.subcategories.find(s => s.active && words.some(w => s.name.toLowerCase().includes(w)));
+  return lists.subcategories.filter(s => s.active && words.some(w => s.name.toLowerCase().includes(w))).sort((a, b) => a.sort - b.sort)[0];
 };
 // Adds a label to the store's list and ticks it on this bin, without leaving the form
 function wireNewLabel() {
@@ -1660,7 +1665,7 @@ function siteNames() {
 // Owner only, used now and then: how many items fit in a full bin, one number per subcategory. Used for estimates.
 async function itemsPerBin() {
   const at = start('Items per bin', '<p class="muted">Loading…</p>');
-  try { lists.subcategories = await api.read('subcategories', 'order=sort'); }
+  try { lists.subcategories = await readSubs(); }
   catch (e) { if (at === screenNo || e.signedOut) showProblem(e, main); return; }
   if (at !== screenNo) return;
   const subs = lists.subcategories.filter(s => s.active && s.season !== 'Storage');
@@ -1682,7 +1687,7 @@ async function itemsPerBin() {
       boxes.forEach(i => { i.disabled = true; });
       try {
         for (const i of changed()) { await api.setItemsPerBin(i.dataset.sub, value(i)); saved.set(i.dataset.sub, value(i)); }
-        const now = await api.read('subcategories', 'order=sort');   // check what the database really holds
+        const now = await readSubs();   // check what the database really holds
         lists.subcategories = now;
         now.forEach(s => { if (saved.has(String(s.id))) saved.set(String(s.id), s.items_per_bin); });
         if (changed().length) throw new Error('Some numbers were not saved. Please try again.');
