@@ -1,4 +1,4 @@
-import { supabaseApi } from './api.js?v=19';   // raise v here and in index.html with every update
+import { supabaseApi } from './api.js?v=20';   // raise v here and in index.html with every update
 
 const cfg = window.BSM_CONFIG;
 const $ = (s, el = document) => el.querySelector(s);
@@ -16,6 +16,7 @@ const ICONS = {
   empty: `<path d="${BIN}"/><path d="M16 9V2.500M13 5.200l3-3 3 3"/>`,
   edit: '<circle cx="14" cy="14" r="8.500"/><path d="M20.500 20.500L28 28"/>',
   ed: '<rect x="6" y="11" width="20" height="15" rx="4"/><path d="M16 11V6M12.500 17.500v1.500M19.500 17.500v1.500M12.500 22.500h7M3 16.500v4M29 16.500v4"/><circle cx="16" cy="4.500" r="1.500"/>',
+  sheet: '<path d="M7 3h13l5 5v21H7z"/><path d="M20 3v5h5M11 14h10M11 19h10M11 24h6"/>',
   home: '<path d="M4 15L16 5l12 10M7 13v14h18V13M13 27v-8h6v8"/>',
   onhand: '<path d="M5 9l11-5 11 5v14l-11 5-11-5zM5 9l11 5 11-5M16 14v14"/>',
   summary: '<path d="M5 27h22M9 27V17M16 27V6M23 27V12"/>',
@@ -133,14 +134,16 @@ function signIn(message) {
 }
 // null = this database doesn't have setup file 0003 yet: the app works, without labels and refill
 const readLabels = () => api.read('special_labels', 'order=name').catch(e => { if (e.status === 404) return null; throw e; });
+// false until the database has setup file 0006
+const hasSheets = () => api.read('scan_batches_now', 'limit=1').then(() => true, e => { if (e.status === 404) return false; throw e; });
 async function enter() {
   if (!api.signedIn()) return signIn();
   try {
     const [person] = await api.read('staff', `user_id=eq.${api.userId()}`);
     if (!person || !person.active) { await api.signOut(); return signIn('This login is not on the active staff list. Ask the owner to add you.'); }
-    const [locations, colors, subcategories, labels] = await Promise.all([
-      api.read('locations', 'order=sort'), api.read('label_colors', 'order=sort'), api.read('subcategories', 'order=sort'), readLabels()]);
-    me = person; lists = { locations, colors, subcategories, labels };
+    const [locations, colors, subcategories, labels, sheets] = await Promise.all([
+      api.read('locations', 'order=sort'), api.read('label_colors', 'order=sort'), api.read('subcategories', 'order=sort'), readLabels(), hasSheets()]);
+    me = person; lists = { locations, colors, subcategories, labels, sheets };
     home();
   } catch (e) {
     if (e.signedOut) return signIn(e.message);
@@ -177,9 +180,10 @@ function home() {
     <div class="tiles">${[['new', 'New bin', 'A full bin, ready to log'], ['move', 'Move bins', 'To or from storage'],
       ['empty', 'Empty bin', 'To the floor or tossed'], ['edit', 'Look up / Edit', 'Find or fix a bin']].map(([k, t, d]) =>
       `<button data-go="${k}">${icon(k)}<b>${t}</b><small>${d}</small></button>`).join('')}</div>
+    ${lists.sheets ? `<div class="rows one"><button data-go="sheets">${icon('sheet')}<span><b>Paper sheets</b><small>Check a written sheet and save it</small></span></button></div>` : ''}
     ${foldBar('latest', 'Latest changes', 'recent')}
     <div class="ed">${icon('ed')}<span><b>Ask Ed</b><small>Your inventory assistant. He moves in once counts and reports are done.</small></span></div>`, false);
-  const go = { new: newBin, move: moveBins, empty: emptyBin, edit: editBin };
+  const go = { new: newBin, move: moveBins, empty: emptyBin, edit: editBin, sheets: sheetsHome };
   document.querySelectorAll('[data-go]').forEach(b => { b.onclick = () => go[b.dataset.go](); });
   wireFold('latest', 'recent', LATEST, () => { $('#recent').innerHTML = '<p class="muted">Loading…</p>'; latestChanges(at); });
 }
@@ -214,6 +218,11 @@ const labelBoxes = (has = []) => {
     <div id="labeladd" hidden><label for="labelname">New label name</label><div class="addrow"><input id="labelname" maxlength="30" autocapitalize="words" autocomplete="off">${button('labelsave', 'Add')}</div>
       <div id="labelproblem"></div></div></fieldset>` : '';
 };
+// Holidays and clothing types already have a subcategory, which keeps those bins together in reports
+const subLike = text => {
+  const words = text.toLowerCase().split(' ').filter(w => w.length > 4);
+  return lists.subcategories.find(s => s.active && words.some(w => s.name.toLowerCase().includes(w)));
+};
 // Adds a label to the store's list and ticks it on this bin, without leaving the form
 function wireNewLabel() {
   if (!$('#newlabel')) return;
@@ -224,9 +233,7 @@ function wireNewLabel() {
     const box = $('#labeladd'), btn = $('#labelsave'), typed = $('#labelname').value.trim().replace(/\s+/g, ' ');
     if (btn.disabled) return;
     if (!typed) return open(false);
-    // Holidays and clothing types already have a subcategory, which keeps those bins together in reports
-    const words = typed.toLowerCase().split(' ').filter(w => w.length > 4);
-    const sub = lists.subcategories.find(s => s.active && words.some(w => s.name.toLowerCase().includes(w)));
+    const sub = subLike(typed);
     if (sub && !lists.labels.some(l => l.name.toLowerCase() === typed.toLowerCase())
       && !confirm(`There is already a subcategory called "${sub.name}". If that fits, tap Cancel and pick it as the subcategory.\n\nAdd "${typed}" as a special label anyway?`)) return;
     btn.disabled = true;
@@ -353,6 +360,289 @@ async function runDated(action, args) {
 }
 const lateNote = (did, late) => late.length ? `<p class="note warn" role="status">${did}, but ${late.length === 1 ? 'this bin' : 'these bins'} already had a newer change, so the app used that date: ${
   late.map(([n, d]) => `<b>${esc(n)}</b> on ${showDate(d)}`).join(', ')}.</p>` : '';
+
+// ---------------------------------------------------------------- paper sheets
+// Lines read from a photographed sheet wait here. The app compares them with the bins, asks everything it isn't sure of
+// in date order, shows the full list, and saves nothing until someone taps Save. Rules: design/sheet-reading-rules.md
+const DID = { filled: 'New full bin', emptied: 'Emptied', moved: 'Moved' };
+const siteName = code => lists.locations.find(l => l.code === code)?.name || '';
+const subOf = id => lists.subcategories.find(s => s.id === Number(id));
+const knownLabel = t => lists.labels.find(l => l.active && l.name.toLowerCase() === t.toLowerCase())?.name;
+
+async function sheetsHome(note = '') {
+  section = 'home';
+  const at = start('Paper sheets', `${note}<p class="muted">Check what was written on a paper sheet, then save it all at once.</p>
+    <div id="waiting"><p class="muted">Loading…</p></div>
+    ${cfg.env === 'test' ? `${button('made', 'Make a practice page')}<p class="muted">Makes up a page with new bin numbers in the 900s, so you can try the questions. Taking a photo of a real sheet comes next.</p>` : ''}
+    <div id="problem"></div>`);
+  if ($('#made')) $('#made').onclick = ev => busy(ev.currentTarget, async () => {
+    const id = await practicePage();
+    if (at === screenNo) openSheet(id);
+  });
+  try {
+    const all = await api.read('scan_batches_now', 'status=neq.discarded&order=added_at.desc&limit=30');
+    if (at !== screenNo) return;
+    const open = all.filter(b => b.status === 'open'), saved = all.filter(b => b.status === 'saved').slice(0, 5);
+    const day = t => showDate(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(t)));
+    $('#waiting').innerHTML = `${open.length ? `<div class="rows">${open.map(b => `<button data-sheet="${b.id}">${icon('sheet')}<span><b>Waiting to be checked</b>
+        <small>${b.lines} lines, ${b.pages} page${Number(b.pages) === 1 ? '' : 's'} · added ${day(b.added_at)} by ${esc(b.added_by)}</small></span></button>`).join('')}</div>` : '<p class="note good">No sheets waiting.</p>'}
+      ${saved.length ? `<h2>Saved</h2><ul class="list">${saved.map(b => `<li>${icon('sheet')}<span>${b.saved} change${Number(b.saved) === 1 ? '' : 's'}<small>from ${b.lines} lines</small></span><small>${day(b.closed_at)}<br>${esc(b.closed_by)}</small></li>`).join('')}</ul>` : ''}`;
+    document.querySelectorAll('[data-sheet]').forEach(b => { b.onclick = () => openSheet(Number(b.dataset.sheet)); });
+  } catch (e) { if (at === screenNo || e.signedOut) showProblem(e, $('#waiting')); }
+}
+
+// What the app knows about the bins on the sheet
+async function binFacts(facts, numbers) {
+  const need = [...new Set(numbers)].filter(n => /^\d{3,4}$/.test(n) && !facts.has(n));
+  if (!need.length) return;
+  const q = `bin_no=in.(${need.join(',')})`;
+  const [bins, events] = await Promise.all([api.read('bins_now', q), api.read('recent_changes', `${q}&kind=neq.edited&order=happened_on.desc`)]);
+  need.forEach(n => facts.set(n, { bin: bins.find(b => b.bin_no === n) || null, events: events.filter(e => e.bin_no === n) }));
+}
+
+// Goes through the lines in date order, keeping track of what each bin would hold by then.
+// Each line gets one of: out (why it won't be saved), ask (a question), or neither (ready). notes = what was assumed.
+function checkSheet(lines, facts) {
+  let last = '', pageNo = 0;
+  const rows = lines.map(l => {
+    if (l.page_no !== pageNo) { pageNo = l.page_no; last = ''; }
+    const v = { labels: [], ok: [], unsure: [], ...l.read_as, ...(l.corrected || {}) };
+    if (v.action === 'filled') { v.location ||= 'BR'; v.label_color ||= subOf(v.subcategory_id)?.usual_color; }
+    if (v.date) last = v.date;
+    return { l, v, day: v.date || last, notes: [], out: null, ask: null };
+  });
+  rows.sort((a, b) => a.day.localeCompare(b.day) || a.l.page_no - b.l.page_no || a.l.line_no - b.l.line_no);
+
+  const now = new Map();
+  const state = no => {
+    if (!now.has(no)) {
+      const f = facts.get(no) || { bin: null, events: [] }, b = f.bin;
+      now.set(no, { status: b?.status, sub: b?.subcategory_id, packed: b?.packed_on, place: b?.location_code,
+        latest: f.events.reduce((m, e) => (e.happened_on > m ? e.happened_on : m), ''),
+        done: new Set(f.events.map(e => [e.kind, e.happened_on, { filled: e.subcategory, moved: e.to_name }[e.kind] || ''].join('|'))) });
+    }
+    return now.get(no);
+  };
+  const say = (text, set) => ({ text, set });
+  const allow = (text, what) => say(text, v => { v.ok.push(what); });
+  const leave = text => say(text, v => { v.skip = true; });
+
+  for (let i = 0; i < rows.length; i++) {
+    // Pages may be out of order. Filled and emptied on the same day, on different pages: put the one that fits first.
+    const first = rows[i].v, held = !first.skip && !first.crossed_out && /^\d{3,4}$/.test(first.bin || '') ? state(first.bin).status === 'Active' : null;
+    if (held !== null && first.action === (held ? 'filled' : 'emptied')) {
+      const j = rows.findIndex((x, k) => k > i && x.day === rows[i].day && x.v.bin === first.bin && x.l.page_no !== rows[i].l.page_no
+        && !x.v.skip && !x.v.crossed_out && x.v.action === (held ? 'emptied' : 'filled'));
+      if (j > 0) rows.splice(i, 0, ...rows.splice(j, 1));
+    }
+    const r = rows[i];
+    const { v } = r, doubt = k => v.unsure.includes(k), sure = (k, val) => x => { x[k] = val; x.unsure = x.unsure.filter(u => u !== k); };
+    const ask = (text, ...options) => { r.ask ||= { text, options }; };
+    if (v.crossed_out) { r.out = 'Crossed out on the sheet'; continue; }
+    if (v.skip) { r.out = 'Left out'; r.back = true; continue; }
+    if (!/^\d{3,4}$/.test(v.bin || '') || doubt('bin')) {
+      ask('Which bin number is this?', ...(v.bin_options || (v.bin ? [v.bin] : [])).map(n => say(n, sure('bin', n)))); continue;
+    }
+    if (!v.date || doubt('date') || v.date > today())
+      ask(v.date > today() ? `The date ${showDate(v.date)} hasn't happened yet. What should it be?` : 'What is the date?',
+        ...(v.date_options || (v.date ? [v.date] : [])).filter(d => d <= today()).map(d => say(showDate(d), sure('date', d))));
+    if (!DID[v.action] || doubt('action')) { ask('What happened to this bin?', ...Object.entries(DID).filter(([k]) => k !== 'moved').map(([k, t]) => say(t, sure('action', k)))); continue; }
+    const s = state(v.bin), sub = subOf(v.subcategory_id), was = subOf(s.sub)?.name || 'something else';
+    if (v.action === 'filled') {
+      if (!sub || doubt('subcategory_id')) ask('Which subcategory is this?', ...(v.sub_options || (sub ? [sub.id] : [])).map(subOf).filter(Boolean).map(o =>
+        say(o.name, x => { sure('subcategory_id', o.id)(x); x.label_color = o.usual_color || x.label_color; })));
+      if (sub && !v.label_color) ask('What color is the label?', ...lists.colors.filter(c => c.active).map(c => say(c.code, sure('label_color', c.code))));
+      for (const t of v.labels.filter(t => !knownLabel(t))) {
+        const like = subLike(t), drop = x => { x.labels = x.labels.filter(o => o !== t); };
+        ask(`"${t}" isn't on your special label list. What is it?`,
+          ...(like ? [say(`The subcategory ${like.name}`, x => { drop(x); sure('subcategory_id', like.id)(x); x.label_color = like.usual_color || x.label_color; })] : []),
+          say(`A new label: add "${t}"`, async x => { const name = await api.run('add_special_label', { p_name: t });
+            if (!knownLabel(name)) lists.labels.push({ name, active: true, added_by: me.initials });
+            drop(x); x.labels.push(name); }),
+          say('No label needed', drop));
+      }
+    }
+    if (v.action === 'moved' && (!v.location || doubt('location')))
+      ask('Where did it go?', ...lists.locations.filter(l => l.active && l.code !== 'FL').map(l => say(l.name, sure('location', l.code))));
+    if (r.ask && (r.ask.text.includes('date') || v.action === 'moved')) continue;
+
+    // compare with the app
+    const key = [v.action, v.date, { filled: sub?.name, moved: siteName(v.location) }[v.action] || ''].join('|');
+    if (!r.ask) {
+      if (s.done.has(key) || (v.action === 'filled' && s.status === 'Active' && s.sub === sub.id && s.packed === v.date)) { r.out = 'Already entered'; continue; }
+      if (s.status === 'Disposed') ask(`The app says bin ${v.bin} was thrown out. Is the number right?`, leave('Number is right, leave this out'));
+      const older = s.latest > v.date, past = older && v.ok.includes('history');
+      if (past) { r.notes.push('Goes in the history only. The bin stays as the app shows it now.'); s.done.add(key); continue; }
+      if (older && !v.ok.includes('late')) {
+        const empty = s.status === 'Empty', did = { filled: 'filled', emptied: 'emptied', moved: 'moved' }[v.action];
+        ask(`This line is older than the app's last change to bin ${v.bin}, on ${showDate(s.latest)}. The app shows it ${empty ? 'empty' : `full, with ${was}`} now. What is right?`,
+          allow(v.action === 'filled' && empty ? 'It was filled, then emptied' : `It was ${did} then, but the app is right now`, 'history'),
+          allow({ filled: `It is full now, with ${sub?.name}`, emptied: 'It is empty now', moved: `It is in ${siteName(v.location)} now` }[v.action], 'late'),
+          leave('Leave this line out'));
+      }
+      if (v.action === 'filled' && s.status === 'Active') {
+        if (s.packed === v.date && !v.ok.includes('same')) ask(`The app already has bin ${v.bin} packed that day, with ${was}. Is the number right?`, allow(`Yes, it holds ${sub.name} now`, 'same'));
+        else r.notes.push(`Held ${was} before. The app records that it was emptied too.`);
+      }
+      if (v.action !== 'filled') {
+        const verb = v.action === 'emptied' ? 'empty' : 'move';
+        if (!s.status && v.action === 'emptied') {
+          if (!v.ok.includes('new')) ask(`The app doesn't have bin ${v.bin} yet. Its "stock" line may be on a sheet that isn't in the app. Is the number right?`,
+            allow('Yes, record it as emptied', 'new'), leave('Leave this line out'));
+          else r.notes.push('New to the app. It is added as an empty bin.');
+        } else if (!s.status) ask(`The app doesn't have bin ${v.bin}, so there is nothing to ${verb}. Is the number right?`, leave('Number is right, leave this out'));
+        else if (v.action === 'emptied' && s.status === 'Empty') ask(`The app already shows bin ${v.bin} as empty. Is the number right?`, leave('Number is right, leave this out'));
+        else if (v.action === 'moved' && s.place === v.location) ask(`The app already has bin ${v.bin} in ${siteName(s.place)}. Is the number right?`, leave('Number is right, leave this out'));
+        else if (s.status === 'Active' && sub && s.sub !== sub.id && !v.ok.includes('mismatch'))
+          ask(`The sheet says ${sub.name}, but bin ${v.bin} should have ${was} in it. Is the number right?`, allow(`Yes, ${verb} bin ${v.bin}`, 'mismatch'));
+      }
+    }
+    if (s.status === 'Disposed') continue;
+    // what the bin looks like after this line, for the lines that follow
+    if (v.action === 'filled') Object.assign(s, { status: 'Active', sub: sub?.id, packed: v.date, place: v.location });
+    else if (v.action === 'emptied') { if (s.status || v.ok.includes('new')) s.status = 'Empty'; }
+    else if (s.status) s.place = v.location;
+    if (v.date > s.latest) s.latest = v.date;
+    s.done.add(key);
+  }
+  return rows;
+}
+
+async function openSheet(id, note = '') {
+  const at = start('Check the sheet', '<p class="muted">Loading…</p>');
+  setBack(sheetsHome);
+  try {
+    const lines = (await api.read('scan_lines_now', `batch_id=eq.${id}&order=page_no,line_no`));
+    const facts = new Map();
+    await binFacts(facts, lines.flatMap(l => [l.read_as.bin, l.corrected?.bin, ...(l.read_as.bin_options || [])]).filter(Boolean));
+    if (at === screenNo) reviewSheet({ id, lines, facts }, note);
+  } catch (e) { if (at === screenNo || e.signedOut) showProblem(e, main); }
+}
+
+const paperLine = l => `<div class="strip"><small>Page ${l.page_no}, line ${l.line_no} says</small>${esc(l.read_as.words || 'Nothing readable')}</div>`;
+function reviewSheet(sheet, note = '') {
+  const at = start('Check the sheet', '<div id="sheet"></div>');
+  setBack(sheetsHome);
+  // Keeps an answer in the database first, then on the screen, so stopping halfway loses nothing
+  const keep = async (l, v) => {
+    await binFacts(sheet.facts, [v.bin].filter(Boolean));
+    await api.run('answer_scan_line', { p_line: l.id, p_answer: v });
+    l.corrected = v;
+  };
+  const draw = (message = '') => {
+    const rows = checkSheet(sheet.lines, sheet.facts), asks = rows.filter(r => r.ask && !r.out), ready = rows.filter(r => !r.ask && !r.out), out = rows.filter(r => r.out);
+    const drawnAt = Date.now();
+    const what = ({ v }) => `<b>${esc(v.bin || '?')}</b> ${DID[v.action] || ''}${v.action === 'moved' ? ` to ${esc(siteName(v.location))}` : ''}`;
+    const about = ({ v }) => `${showDate(v.date)}${v.action === 'filled' ? ` · ${esc(subOf(v.subcategory_id)?.name || '')}<br><i class="dot" style="background:${COLORS[v.label_color] || 'none'}"></i>${esc(v.label_color)} · ${esc(siteName(v.location))}${
+      [v.first_out ? '⭐ First Out' : '', ...v.labels, v.notes].filter(Boolean).map(t => ` · ${esc(t)}`).join('')}` : ''}`;
+    $('#sheet').innerHTML = `${message}
+      ${asks.length ? `<p class="note warn" role="status">${asks.length} question${asks.length === 1 ? '' : 's'} left, in date order. ${ready.length} line${ready.length === 1 ? ' is' : 's are'} fine so far.</p>` : ''}
+      ${asks.map((r, i) => `<section class="card ask">${paperLine(r.l)}<p><b>${esc(r.ask.text)}</b></p>
+        ${r.ask.options.map((o, j) => `<button type="button" class="plain" data-ask="${i}" data-pick="${j}">${esc(o.text)}</button>`).join('')}
+        <div class="pair"><button type="button" class="soft" data-fix="${r.l.id}">Fix this line</button>${r.ask.options.some(o => /leave/i.test(o.text)) ? '' : `<button type="button" class="soft" data-drop="${r.l.id}">Leave it out</button>`}</div></section>`).join('')}
+      ${asks.length ? '' : `<p class="muted">${ready.length ? 'Look this over. Nothing has changed in the bins yet.' : 'No lines to save. You can throw this sheet away.'}</p>
+        ${ready.length ? `<h2>Will be saved (${ready.length})</h2><ul class="list">${ready.map(r => `<li>${icon(KIND_ICON[r.v.action])}<span>${what(r)}<small>${about(r)}</small>${r.notes.map(n => `<small class="assumed">${esc(n)}</small>`).join('')}</span>
+          <button data-fix="${r.l.id}">Fix</button><button class="x" data-drop="${r.l.id}" aria-label="Leave out bin ${esc(r.v.bin)}">✕</button></li>`).join('')}</ul>` : ''}`}
+      ${out.length && !asks.length ? `<h2>Left out (${out.length})</h2><ul class="list">${out.map(r => `<li><span>${esc(r.l.read_as.words)}<small>${r.out}</small></span>${
+        r.back ? `<button data-back="${r.l.id}">Put back</button>` : `<button data-fix="${r.l.id}">Fix</button>`}</li>`).join('')}</ul>` : ''}
+      <div id="problem"></div>
+      ${asks.length ? '' : `<button class="go" id="save" style="margin-top:18px"${ready.length ? '' : ' disabled'}>Save ${ready.length} change${ready.length === 1 ? '' : 's'}</button>`}
+      ${button('toss', 'Throw this sheet away')}`;
+
+    const row = id => rows.find(r => r.l.id === Number(id) || r.l.id === id);
+    const change = (btn, r, set) => busy(btn, async () => {
+      const v = structuredClone(r.v);
+      await set(v); await keep(r.l, v);
+      if (at === screenNo) draw();
+    });
+    // the next question slides into the same spot, so a double tap must not answer it
+    const tap = (sel, work) => document.querySelectorAll(sel).forEach(b => { b.onclick = () => { if (Date.now() - drawnAt > 450) work(b); }; });
+    tap('[data-pick]', b => { const r = asks[b.dataset.ask]; change(b, r, r.ask.options[b.dataset.pick].set); });
+    tap('[data-drop]', b => change(b, row(b.dataset.drop), v => { v.skip = true; }));
+    tap('[data-back]', b => change(b, row(b.dataset.back), v => { v.skip = false; }));
+    tap('[data-fix]', b => fixLine(row(b.dataset.fix), keep, () => reviewSheet(sheet)));
+    $('#toss').onclick = ev => { if (confirm('Throw this sheet away? None of its lines will be saved.')) busy(ev.currentTarget, async () => {
+      await api.run('discard_scan_batch', { p_batch: sheet.id });
+      if (at === screenNo) sheetsHome();
+    }); };
+    if ($('#save')) $('#save').onclick = ev => busy(ev.currentTarget, async () => {
+      const send = rows.map(({ l, v, out: left }) => ({ ...v, id: Number(l.id), skip: !!left, late_ok: v.ok.includes('late'), history_only: v.ok.includes('history'), new_ok: v.ok.includes('new'), labels: v.labels.map(t => knownLabel(t) || t) }));
+      let n;
+      try { n = await api.run('save_scan_batch', { p_batch: sheet.id, p_lines: send }); }
+      catch (e) {
+        if (e.offline || e.signedOut || at !== screenNo) throw e;
+        return openSheet(sheet.id, problem(e.message));   // a bin changed meanwhile: look again, and ask again if needed
+      }
+      if (at === screenNo) sheetsHome(`<p class="note good" role="status">Saved. ${n} change${n === 1 ? '' : 's'} from this sheet ${n === 1 ? 'is' : 'are'} in the app.</p>`);
+    });
+  };
+  draw(note);
+}
+
+// Corrects one line by hand. The checks run again afterwards.
+function fixLine({ l, v }, keep, back) {
+  const at = start('Fix this line', `${paperLine(l)}<div id="fix">${binField}
+    ${radios('did', 'What happened?', Object.entries(DID).map(([value, text]) => ({ value, text })), v.action)}<div id="rest"></div></div>
+    <div id="problem"></div><button class="go" id="save">Use this</button>`);
+  setBack(back);
+  let typed = false;
+  $('#bin').value = v.bin || '';
+  $('#bin').oninput = () => { $('#bin').value = $('#bin').value.replace(/\D/g, ''); };
+  const draw = () => {
+    const did = picked('did'), date = $('#date')?.value || (v.date <= today() ? v.date : '');
+    if (did === 'filled') {
+      $('#rest').innerHTML = detailFields({ ...v, location_code: v.location || 'BR', packed_on: date, labels: v.labels.map(knownLabel).filter(Boolean) });
+      wireDetails();
+    } else $('#rest').innerHTML = did ? `${dateField('Date', date)}${did === 'moved' ? places('Moved to', v.action === 'moved' ? v.location : null) : ''}` : '';
+    if (did && !date) $('#date').value = '';
+    unsaved = () => typed;
+  };
+  $('#fix').oninput = () => { typed = true; };
+  document.querySelectorAll('input[name=did]').forEach(r => { r.onchange = draw; });
+  draw();
+  $('#save').onclick = ev => busy(ev.currentTarget, async () => {
+    const bin = $('#bin').value, action = picked('did');
+    if (!/^\d{3}$/.test(bin)) throw new Error('The bin number must be 3 digits.');
+    if (!action) throw new Error('Please pick what happened.');
+    const n = { ...v, bin, action, date: $('#date').value, unsure: [], ok: [], skip: false, crossed_out: false };
+    if (!n.date) throw new Error('Please enter the date.');
+    if (n.date > today()) throw new Error('The date can\'t be in the future.');
+    if (action === 'filled') {
+      const d = details(bin);
+      Object.assign(n, { subcategory_id: d.p_subcategory_id, label_color: d.p_label_color, location: d.p_location, labels: d.p_labels || [], first_out: d.p_first_out, notes: d.p_notes });
+    }
+    if (action === 'moved' && !(n.location = picked('loc'))) throw new Error('Please pick where it went.');
+    await keep(l, n);
+    if (at === screenNo) back();
+  });
+}
+
+// Test only: a made-up page with the usual surprises, on bin numbers nobody uses
+async function practicePage() {
+  const used = new Set((await api.read('bins_now', 'order=bin_no')).map(b => b.bin_no));
+  const free = Array.from({ length: 100 }, (_, i) => String(900 + i)).filter(n => !used.has(n));
+  if (free.length < 8) throw new Error('The practice bin numbers in the 900s are used up.');
+  const [a, b, c, d, e, f, g, h] = free, by = code => lists.subcategories.find(s => s.paper_code === code).id;
+  const ago = n => { const t = new Date(`${today()}T12:00:00Z`); t.setUTCDate(t.getUTCDate() - n); return t.toISOString().slice(0, 10); };
+  const short = n => showDate(ago(n)).split('/').slice(0, 2).join('/');
+  const jeans = by(46), sleeves = by(41), full = (bin, n, subcategory_id, words, more = {}) => ({ action: 'filled', bin, date: ago(n), subcategory_id, words: `${bin}   ${short(n)}   Stock   ${words}`, ...more });
+  // the newer page goes in first, to show that page order doesn't matter
+  const older = [
+    full(a, 4, jeans, 'Denim'),
+    full(b, 4, sleeves, 'L/S'),
+    full(c, 3, null, 'Free People', { labels: ['Free People'], sub_options: [sleeves, jeans] }),
+    full(d, 3, jeans, 'Denim', { unsure: ['bin'], bin_options: [d, h], words: `${d.slice(0, 2)}?   ${short(3)}   Stock   Denim` }),
+    full(e, 3, sleeves, 'L/S Johnny Was', { labels: ['Johnny Was'] }),
+    full(f, 2, jeans, 'Denim', { crossed_out: true, words: `${f}   ${short(2)}   Stock   Denim (crossed out)` }),
+  ];
+  const newer = [
+    { action: 'emptied', bin: g, date: ago(1), subcategory_id: jeans, words: `${g}   ${short(1)}   Floor   Denim` },
+    { action: 'emptied', bin: b, date: ago(1), subcategory_id: jeans, words: `${b}   ${short(1)}   Floor   Denim` },
+    { action: 'moved', bin: a, date: ago(0), location: 'O1', words: `${a}   ${short(0)}   to ${siteName('O1')}` },
+  ];
+  const id = await api.run('add_scan_page', { p_photo: 'made-up', p_lines: newer });
+  return api.run('add_scan_page', { p_photo: 'made-up', p_lines: older, p_batch: id });
+}
 
 // ---------------------------------------------------------------- move bins (one or a whole storage run)
 // Staff check each bin against its label while moving, so a bin can be fixed (or added) without losing the list.

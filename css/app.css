@@ -57,6 +57,18 @@ em.going { background: #fbecc8; color: #5f3d00; }
 em.miss, em.ok, em.going { display: inline-block; margin-top: 4px; padding: 2px 10px; border-radius: 99px; font-style: normal; font-size: 14px; font-weight: 700; }
 em.miss { background: #fbe3de; color: #7d1a11; } em.ok { background: #d5e8e4; color: #184a43; }
 
+/* Paper sheets */
+.rows.one { margin-top: 12px; }
+.ic.sheet { background: #74496b; }
+.ask p { margin: 12px 0 4px; }
+.ask .plain { min-height: 52px; padding: 8px 12px; font-size: 17px; line-height: 1.25; }
+.ask .pair { margin-top: 10px; }
+.soft { min-height: 48px; border: 0; border-radius: 12px; background: #ece4db; color: var(--ink); font: inherit; font-size: 16px; font-weight: 600; }
+.strip { margin: 0 0 14px; padding: 10px 12px; border-left: 5px solid #74496b; border-radius: 10px; background: #f4eef3; font-size: 18px; font-weight: 600; white-space: pre-wrap; }
+.strip small { display: block; margin-bottom: 2px; font-size: 14px; font-weight: 400; color: var(--muted); }
+.ask .strip { margin: 0; }
+ul.list small.assumed { color: #5f3d00; }
+
 /* The eye in a password box */
 .pw { position: relative; display: block; }
 .pw input { padding-right: 60px; }
