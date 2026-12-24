@@ -69,6 +69,24 @@ em.miss { background: #fbe3de; color: #7d1a11; } em.ok { background: #d5e8e4; co
 .ask .strip { margin: 0; }
 ul.list small.assumed { color: #5f3d00; }
 
+/* Photos of the sheets */
+.addphoto { margin: 14px 0; }
+.ic.camera { background: var(--teal); }
+.filepick { position: relative; display: flex; align-items: center; justify-content: center; margin: 10px 0 0; overflow: hidden; }
+.filepick input { position: absolute; inset: 0; height: 100%; opacity: 0; font-size: 16px; }
+.filepick:focus-within { outline: 3px solid var(--teal); outline-offset: 2px; }
+#finish { margin-top: 24px; } #ok { margin-top: 14px; }
+.tips { margin: 8px 0 0; padding-left: 20px; } .tips li { margin: 4px 0; }
+.pages { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 12px 0 16px; }
+.pages button { padding: 8px; border: 2px solid var(--line); border-radius: 16px; background: var(--card); color: var(--ink); font: inherit; box-shadow: var(--shadow); }
+.pages img { display: block; width: 100%; aspect-ratio: 3 / 4; object-fit: contain; border-radius: 8px; background: #ece4db; margin-bottom: 6px; }
+.pages small { display: block; font-size: 14px; color: #184a43; font-weight: 600; }
+.pages .check-it { border-color: var(--test); } .pages .check-it small { color: #5f3d00; }
+.look { display: block; width: 100%; height: min(58vh, 480px); padding: 0; border: 1px solid var(--line); border-radius: 14px; background: #ece4db; overflow: hidden; }
+.look img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.look.near { overflow: auto; } .look.near img { width: 270%; max-width: none; height: auto; }
+.look.wait { opacity: .4; }
+
 /* The eye in a password box */
 .pw { position: relative; display: block; }
 .pw input { padding-right: 60px; }

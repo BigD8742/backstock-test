@@ -1,4 +1,5 @@
-import { supabaseApi } from './api.js?v=22';   // raise v here and in index.html with every update
+import { supabaseApi } from './api.js?v=23';   // raise v here, on the next line and in index.html with every update
+import { preparePage } from './photos.js?v=23';
 
 const cfg = window.BSM_CONFIG;
 const $ = (s, el = document) => el.querySelector(s);
@@ -17,6 +18,7 @@ const ICONS = {
   edit: '<circle cx="14" cy="14" r="8.500"/><path d="M20.500 20.500L28 28"/>',
   ed: '<rect x="6" y="11" width="20" height="15" rx="4"/><path d="M16 11V6M12.500 17.500v1.500M19.500 17.500v1.500M12.500 22.500h7M3 16.500v4M29 16.500v4"/><circle cx="16" cy="4.500" r="1.500"/>',
   sheet: '<path d="M7 3h13l5 5v21H7z"/><path d="M20 3v5h5M11 14h10M11 19h10M11 24h6"/>',
+  camera: '<path d="M4 10h6l2-4h8l2 4h6v16H4z"/><circle cx="16" cy="17.500" r="5"/>',
   home: '<path d="M4 15L16 5l12 10M7 13v14h18V13M13 27v-8h6v8"/>',
   onhand: '<path d="M5 9l11-5 11 5v14l-11 5-11-5zM5 9l11 5 11-5M16 14v14"/>',
   summary: '<path d="M5 27h22M9 27V17M16 27V6M23 27V12"/>',
@@ -372,9 +374,11 @@ const knownLabel = t => lists.labels.find(l => l.active && l.name.toLowerCase() 
 async function sheetsHome(note = '') {
   section = 'home';
   const at = start('Paper sheets', `${note}<p class="muted">Check what was written on a paper sheet, then save it all at once.</p>
+    ${cfg.env === 'test' ? `<div class="rows addphoto"><button id="photo">${icon('camera')}<span><b>Add a photo of a sheet</b><small>Take one photo of each page</small></span></button></div>` : ''}
     <div id="waiting"><p class="muted">Loading…</p></div>
-    ${cfg.env === 'test' ? `${button('made', 'Make a practice page')}<p class="muted">Makes up a page with new bin numbers in the 900s, so you can try the questions. Taking a photo of a real sheet comes next.</p>` : ''}
+    ${cfg.env === 'test' ? `${button('made', 'Make a practice page')}<p class="muted">Makes up a page with new bin numbers in the 900s, so you can try the questions.</p>` : ''}
     <div id="problem"></div>`);
+  if ($('#photo')) $('#photo').onclick = () => photoPages([]);
   if ($('#made')) $('#made').onclick = ev => busy(ev.currentTarget, async () => {
     const id = await practicePage();
     if (at === screenNo) openSheet(id);
@@ -390,6 +394,101 @@ async function sheetsHome(note = '') {
     if (saved.length) wireFold('savedbar', 'savedlist', SAVED, () => { $('#savedlist').innerHTML = `<ul class="list">${saved.map(b => `<li>${icon('sheet')}<span>${b.saved} change${Number(b.saved) === 1 ? '' : 's'}<small>from ${b.lines} lines</small></span><small>${day(b.closed_at)}<br>${esc(b.closed_by)}</small></li>`).join('')}</ul>`; });
     document.querySelectorAll('[data-sheet]').forEach(b => { b.onclick = () => openSheet(Number(b.dataset.sheet)); });
   } catch (e) { if (at === screenNo || e.signedOut) showProblem(e, $('#waiting')); }
+}
+
+// Photos of the pages, one per page. They stay on this phone: nothing is sent or saved until the reader is built.
+const MAX_PAGES = 10;
+const showPage = p => { if (p.url) URL.revokeObjectURL(p.url); p.url = URL.createObjectURL(p.whole.blob); return p; };
+const pageWarning = p => p.sideways ? 'This page looks sideways. Turn it so the writing is the right way up.'
+  : p.small ? 'This photo is small, so the writing may be hard to read. Take a new one, closer if you can.' : '';
+// The two ways to add a photo. On a phone the first opens the camera; the second opens the photo library.
+const photoInputs = (text, cls, many) => `<label class="${cls} filepick">${text}<input type="file" id="snap" accept="image/*" capture="environment"></label>
+  <label class="plain filepick">Choose from my photos<input type="file" id="pick" accept="image/*"${many ? ' multiple' : ''}></label>`;
+const wirePhotoInputs = use => ['#snap', '#pick'].forEach(id => { $(id).onchange = ev => { const files = [...ev.target.files]; ev.target.value = ''; if (files.length) use(files); }; });
+
+function photoPages(pages, note = '') {
+  const at = start('Photos of the sheet', '<div id="photos"></div>');
+  setBack(sheetsHome);
+  unsaved = () => pages.length > 0;
+  const draw = (message = '') => {
+    const n = pages.length, check = pages.filter(pageWarning).length;
+    $('#photos').innerHTML = `${message}
+      ${n ? `<p class="muted">Tap a page to look closely. Can you read every bin number?</p>
+        <div class="pages">${pages.map((p, i) => `<button type="button" data-page="${i}"${pageWarning(p) ? ' class="check-it"' : ''}><img src="${p.url}" alt=""><b>Page ${i + 1}</b><small>${pageWarning(p) ? 'Needs a look' : 'Ready'}</small></button>`).join('')}</div>`
+        : `<div class="card"><b>For a photo that reads well</b><ul class="tips"><li>Lay the sheet flat, in good light.</li><li>Hold the phone straight above it, upright.</li><li>Fill the screen with the page, all four corners showing.</li><li>One photo per page.</li></ul></div>`}
+      <div id="problem"></div>
+      ${n < MAX_PAGES ? photoInputs(n ? 'Take the next page' : 'Take a photo', n ? 'plain' : 'go', true) : `<p class="note warn">That's ${MAX_PAGES} pages, the most for one batch. Finish these first.</p>`}
+      ${n ? `<button type="button" class="go" id="finish">Finish with ${n} page${n === 1 ? '' : 's'}</button>` : ''}
+      <p class="muted">Trying it out: reading the page isn't built yet. Your photos stay on this phone and aren't saved in the app.</p>`;
+    document.querySelectorAll('[data-page]').forEach(b => { b.onclick = () => onePage(pages, pages[b.dataset.page]); });
+    if (n < MAX_PAGES) wirePhotoInputs(add);
+    if (n) $('#finish').onclick = () => {
+      if (check && !confirm(`${check} page${check === 1 ? ' needs' : 's need'} a look. Finish anyway?`)) return;
+      pages.forEach(p => URL.revokeObjectURL(p.url));
+      sheetsHome(`<p class="note good" role="status">${n} page${n === 1 ? '' : 's'} checked. Reading isn't built yet, so nothing was sent or saved.</p>`);
+    };
+  };
+  async function add(files) {
+    const have = p => files.find(f => f.name === p.file.name && f.size === p.file.size && f.lastModified === p.file.lastModified);
+    const twice = new Set(pages.map(have).filter(Boolean)), fresh = files.filter(f => !twice.has(f)), room = MAX_PAGES - pages.length, said = [];
+    if (twice.size) said.push(twice.size === 1 ? 'One photo was already here, so it was not added again.' : `${twice.size} photos were already here, so they were not added again.`);
+    if (fresh.length > room) said.push(`Only ${MAX_PAGES} pages fit in one batch. ${fresh.length - room} not added.`);
+    const take = fresh.slice(0, room);
+    let failed = 0;
+    unsaved = () => true;
+    for (const [i, f] of take.entries()) {
+      $('#photos').innerHTML = `<p class="note warn" role="status">Getting ${take.length === 1 ? 'the photo' : `photo ${i + 1} of ${take.length}`} ready…</p>`;
+      let page;
+      try { page = await preparePage(f); } catch { failed++; }
+      if (at !== screenNo) return;
+      if (page) pages.push(showPage(page));
+    }
+    if (failed) said.push(failed === 1 ? 'One photo could not be opened. Please take it again.' : `${failed} photos could not be opened. Please take them again.`);
+    unsaved = () => pages.length > 0;
+    draw(said.map(problem).join(''));
+  }
+  draw(note);
+}
+
+// One page up close: check it, turn it, take it again or leave it out
+function onePage(pages, p) {
+  const at = start(`Page ${pages.indexOf(p) + 1}`, '<div id="one"></div>');
+  const back = () => photoPages(pages);
+  $('#back').onclick = back;   // nothing is lost by going back to the list
+  unsaved = () => true;
+  let near = false;
+  const draw = (message = '') => {
+    const warning = pageWarning(p);
+    $('#one').innerHTML = `${message}${warning ? `<p class="note warn">${warning}</p>` : ''}
+      <button type="button" class="look${near ? ' near' : ''}" id="look" aria-label="${near ? 'Show the whole page' : 'Look closer'}"><img src="${p.url}" alt="Photo of the page"></button>
+      <p class="muted">${near ? 'Slide to look around. Tap to see the whole page.' : 'Tap the photo to look closer.'}</p>
+      <div class="pair"><button type="button" class="soft" id="turn">Turn ↻</button><button type="button" class="soft" id="drop">Remove page</button></div>
+      <button type="button" class="go" id="ok">Looks good</button>
+      <p class="muted">Not clear enough?</p>${photoInputs('Take it again', 'plain', false)}`;
+    $('#look').onclick = ev => {
+      const r = $('#look img').getBoundingClientRect(), fx = (ev.clientX - r.left) / r.width, fy = (ev.clientY - r.top) / r.height;
+      near = !near; draw();
+      const box = $('#look');
+      if (near && ev.detail) { box.scrollLeft = fx * box.scrollWidth - box.clientWidth / 2; box.scrollTop = fy * box.scrollHeight - box.clientHeight / 2; }
+    };
+    $('#turn').onclick = () => swap(p.file, (p.turns + 1) % 4);
+    $('#ok').onclick = back;
+    $('#drop').onclick = () => { if (!confirm('Remove this page?')) return; URL.revokeObjectURL(p.url); pages.splice(pages.indexOf(p), 1); back(); };
+    wirePhotoInputs(([f]) => swap(f, 0));
+  };
+  // Keeps the old picture until the new one is ready
+  async function swap(file, turns) {
+    document.querySelectorAll('#one button, #one input').forEach(b => { b.disabled = true; });
+    $('#look').classList.add('wait');
+    let message = '';
+    try {
+      const next = await preparePage(file, turns);
+      if (!pages.includes(p) || at !== screenNo) return;
+      Object.assign(p, next); showPage(p);
+    } catch (e) { message = problem(e.message); }
+    if (at === screenNo) { near = false; draw(message); }
+  }
+  draw();
 }
 
 // What the app knows about the bins on the sheet
