@@ -1,5 +1,5 @@
-import { supabaseApi } from './api.js?v=29';   // raise v here, on the next line and in index.html with every update
-import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=29';
+import { supabaseApi } from './api.js?v=30';   // raise v here, on the next line and in index.html with every update
+import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=30';
 
 const cfg = window.BSM_CONFIG;
 const $ = (s, el = document) => el.querySelector(s);
@@ -127,12 +127,46 @@ function signIn(message) {
       <div class="field"><label for="email">Email</label><input id="email" type="email" autocomplete="username" autocapitalize="off" required></div>
       <div class="field"><label for="pw">Password</label><span class="pw"><input id="pw" type="password" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="current-password" required>${eye}</span></div>
       <button class="go">Sign in</button>
-      <p class="muted">You stay signed in on this phone. Forgot your password? Ask the owner to set a new one.</p>
+      <p class="muted">You stay signed in on this phone. Forgot your password? Ask an admin to text you a link.</p>
     </form>`, false);
   wireEye();
   $('#f').onsubmit = ev => {
     ev.preventDefault();
     busy($('.go'), async () => { await api.signIn($('#email').value.trim().toLowerCase(), $('#pw').value); await enter(); });
+  };
+}
+// Someone opened an invite or a password link that an admin texted them
+const joinCode = () => /^#join=(.*)$/.exec(location.hash)?.[1];
+async function join(token) {
+  const at = start('Backstock Manager', `${LOGO}<div id="problem"></div><p class="muted" id="wait">Opening your link…</p>`, false);
+  let who;
+  try { who = await api.staffLink(token); }
+  catch (e) {
+    if (at !== screenNo) return;
+    $('#wait').remove(); showProblem(e);
+    main.insertAdjacentHTML('beforeend', `${e.status === 400 ? '' : button('retry', 'Try again', 'go')}${button('signin', 'Go to sign in')}`);
+    if ($('#retry')) $('#retry').onclick = () => join(token);
+    $('#signin').onclick = () => { history.replaceState(null, '', location.pathname + location.search); enter(); };
+    return;
+  }
+  if (at !== screenNo) return;
+  main.innerHTML = `${LOGO}<p class="hello">Hi, ${esc(who.name.split(' ')[0])}!</p><p class="muted">Choose ${who.is_new ? 'a' : 'a new'} password. You will sign in with this email and password.</p>
+    <form id="f"><div class="field"><label for="email">Your email</label><input id="email" type="email" autocomplete="username" value="${esc(who.email)}" readonly></div>
+      <div class="field"><label for="pw">Password, 8 or more characters</label><span class="pw"><input id="pw" type="password" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="new-password" minlength="8" maxlength="72" required>${eye}</span></div>
+      <div id="problem"></div><button class="go">Save and sign in</button></form>`;
+  wireEye();
+  let saved = false;
+  $('#f').onsubmit = ev => {
+    ev.preventDefault();
+    busy($('.go'), async () => {
+      if (!saved) { await api.staffLink(token, $('#pw').value); saved = true; $('#pw').readOnly = true; history.replaceState(null, '', location.pathname + location.search); }
+      await api.signIn(who.email, $('#pw').value);
+      if (!who.is_new) return enter();
+      start('Backstock Manager', `${LOGO}<p class="note good">You're all set, ${esc(who.name.split(' ')[0])}!</p>
+        <div class="card"><b>Put the app on your phone</b><ul class="tips"><li>iPhone: tap the Share button in Safari, then <b>Add to Home Screen</b>.</li><li>Android: tap the ⋮ menu, then <b>Add to Home screen</b>.</li>
+        <li>Open it from the new icon and sign in once with <b>${esc(who.email)}</b> and the password you just chose.</li></ul></div>${button('open', 'Open the app now', 'go')}`, false);
+      $('#open').onclick = enter;
+    });
   };
 }
 // null = this database doesn't have setup file 0003 yet: the app works, without labels and refill
@@ -152,7 +186,7 @@ async function enter() {
   if (!api.signedIn()) return signIn();
   try {
     const [person] = await api.read('staff', `user_id=eq.${api.userId()}`);
-    if (!person || !person.active) { await api.signOut(); return signIn('This login is not on the active staff list. Ask the owner to add you.'); }
+    if (!person || !person.active) { await api.signOut(); return signIn('This login is not on the active staff list. Ask an admin to add you.'); }
     const [locations, colors, subcategories, labels, sheets, requests, reader] = await Promise.all([
       api.read('locations', 'order=sort'), api.read('label_colors', 'order=sort'), readSubs(), readLabels(), hasSheets(), hasRequests(), hasReader()]);
     me = person; lists = { locations, colors, subcategories, labels, sheets, requests, reader };
@@ -1636,7 +1670,7 @@ async function report(kind, sub = null) {
 
 // ---------------------------------------------------------------- account and staff
 function account() {
-  start('Account', `<div class="card"><strong>${esc(me.name)}</strong> (${esc(me.initials)})<br><span class="muted">${me.role === 'owner' ? 'Owner' : 'Staff'}</span></div>
+  start('Account', `<div class="card"><strong>${esc(me.name)}</strong> (${esc(me.initials)})<br><span class="muted">${ROLE[me.role]}</span></div>
     ${me.role === 'owner' ? button('staff', 'Staff list') + button('perbin', 'Items per bin') + (lists.labels ? button('labels', 'Special labels') : '') + button('sites', 'Storage site names') : ''}
     <h2>Change password</h2>
     <form id="f"><div class="field"><label for="pw">New password</label><span class="pw"><input id="pw" type="password" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="new-password" minlength="8" required>${eye}</span></div>
@@ -1647,24 +1681,78 @@ function account() {
   $('#f').onsubmit = ev => { ev.preventDefault(); busy($('.go'), async () => { await api.changePassword($('#pw').value); toast('Password changed'); account(); }); };
   $('#out').onclick = async () => { await api.signOut(); me = null; signIn(); };
 }
+const ROLE = { owner: 'Admin', staff: 'Staff' };
+// Admins only (the database calls them owner): who can use the app. Invites and new passwords go out as a link the admin texts.
 async function staff() {
-  const at = start('Staff list', `<div id="people"><p class="muted">Loading…</p></div>
-    <h2>Add a person</h2><p class="muted">First create their login in Supabase (Authentication → Users → Add user).</p>
-    <form id="f"><div class="field"><label for="email">Email of their login</label><input id="email" type="email" autocapitalize="off" autocomplete="off" required></div>
-      <div class="pair"><div class="field"><label for="name">Name</label><input id="name" autocomplete="off" required></div>
-      <div class="field"><label for="ini">Initials</label><input id="ini" maxlength="3" autocapitalize="characters" autocomplete="off" required></div></div>
-      <div id="problem"></div><button class="go">Add to staff list</button></form>`);
+  const at = start('Staff list', '<div id="people"><p class="muted">Loading…</p></div>');
+  setBack(account);
+  try {
+    const [people, invites] = await Promise.all([api.read('staff', 'order=name'),
+      api.read('staff_invites_now', 'order=name').catch(e => { if (e.status === 404) return null; throw e; })]);   // null until the database has setup file 0009
+    if (at !== screenNo) return;
+    $('#people').innerHTML = `<ul class="list">${people.map(p => `<li><span><b>${esc(p.name)}</b> (${esc(p.initials)})<small>${p.active ? ROLE[p.role] : 'Switched off'}${p.id === me.id ? ' · you' : ''}</small></span>${
+      p.id === me.id ? '' : `<button data-person="${p.id}">Change</button>`}</li>`).join('')}</ul>
+      ${invites?.length ? `<h2>Invited</h2><ul class="list">${invites.map(v => `<li><span><b>${esc(v.name)}</b> (${esc(v.initials)})<small>${ROLE[v.role]} · ${v.run_out ? 'the link has run out' : `link works until ${storeDate(v.expires_at)}`}</small></span><button data-invite="${v.id}">Change</button></li>`).join('')}</ul>` : ''}
+      ${invites ? button('add', 'Invite a person', 'go') : '<p class="note warn">Invites aren\'t switched on yet. The next setup file needs to be run.</p>'}`;
+    document.querySelectorAll('[data-person]').forEach(b => { b.onclick = () => person(people.find(p => String(p.id) === b.dataset.person), !!invites); });
+    document.querySelectorAll('[data-invite]').forEach(b => { b.onclick = () => invited(invites.find(v => String(v.id) === b.dataset.invite)); });
+    if (invites) $('#add').onclick = invite;
+  } catch (e) { if (at === screenNo || e.signedOut) showProblem(e, $('#people')); }
+}
+const about = (p, more) => `<div class="card"><b>${esc(p.name)}</b> (${esc(p.initials)})<p class="muted">${more}</p></div>`;
+function person(p, links) {
+  const other = p.role === 'owner' ? 'staff' : 'owner';
+  start(p.name, `${about(p, p.active ? ROLE[p.role] : 'Switched off. This person can\'t use the app.')}<div id="problem"></div>
+    ${p.active && links ? `${button('reset', 'Reset password')}<p class="muted">Makes a link you text them, so they can choose a new password.</p>` : ''}
+    ${p.active ? `${button('role', other === 'owner' ? 'Make admin' : 'Make regular staff')}<p class="muted">${other === 'owner' ? 'Admins can invite and remove people and change the app\'s lists.' : 'They keep using the app, without the admin settings.'}</p>` : ''}
+    ${button('onoff', p.active ? 'Switch off' : 'Switch on')}${p.active ? '<p class="muted">For someone who has left. Their name stays on past changes.</p>' : ''}`);
+  setBack(staff);
+  const first = p.name.split(' ')[0];
+  if ($('#reset')) $('#reset').onclick = ev => busy(ev.currentTarget, async () => { linkReady(p, await api.run('reset_staff_password', { p_staff: p.id }), false); });
+  if ($('#role')) $('#role').onclick = ev => { if (confirm(other === 'owner' ? `Make ${first} an admin?` : `Take the admin settings away from ${first}?`)) busy(ev.currentTarget, async () => { await api.setStaff(p.id, { role: other }); toast('Changed'); staff(); }); };
+  $('#onoff').onclick = ev => { if (!p.active || confirm(`Switch ${first} off? They won't be able to use the app.`)) busy(ev.currentTarget, async () => { await api.setStaff(p.id, { active: !p.active }); toast(p.active ? 'Switched off' : 'Switched on'); staff(); }); };
+}
+function invite() {
+  start('Invite a person', `<form id="f"><div class="field"><label for="name">Name</label><input id="name" maxlength="60" autocapitalize="words" autocomplete="off" required></div>
+      <div class="field"><label for="ini">Initials</label><input id="ini" maxlength="3" autocapitalize="characters" autocomplete="off" required></div>
+      <div class="field"><label for="email">Email they will sign in with</label><input id="email" type="email" autocapitalize="off" autocomplete="off" required></div>
+      ${radios('role', 'They are', [{ value: 'staff', text: 'Staff' }, { value: 'owner', text: 'Admin' }], 'staff')}
+      <p class="muted">Staff can do everything with bins. Admins can also invite people and change the app's lists.</p>
+      <div id="problem"></div><button class="go">Make the invite</button></form>`);
+  setBack(staff);
+  unsaved = () => ['#name', '#ini', '#email'].some(id => $(id).value.trim());
   $('#f').onsubmit = ev => {
     ev.preventDefault();
-    busy($('.go'), async () => { await api.run('add_staff', { p_email: $('#email').value, p_name: $('#name').value, p_initials: $('#ini').value }); toast('Added'); staff(); });
+    const p = { name: $('#name').value.trim(), initials: $('#ini').value.trim().toUpperCase(), email: $('#email').value.trim(), role: picked('role') };
+    busy($('.go'), async () => { linkReady(p, await sendInvite(p), true); });
   };
-  try {
-    const people = await api.read('staff', 'order=name');
-    if (at !== screenNo) return;
-    $('#people').innerHTML = `<ul class="list">${people.map(p => `<li><span><b>${esc(p.name)}</b> (${esc(p.initials)})<small>${p.role === 'owner' ? 'Owner' : p.active ? 'Staff' : 'Switched off'}</small></span>${
-      p.role === 'owner' ? '' : `<button data-id="${p.id}" data-on="${p.active}">${p.active ? 'Switch off' : 'Switch on'}</button>`}</li>`).join('')}</ul>`;
-    document.querySelectorAll('[data-id]').forEach(b => { b.onclick = () => busy(b, async () => { await api.setStaffActive(b.dataset.id, b.dataset.on !== 'true'); staff(); }); });
-  } catch (e) { if (at === screenNo || e.signedOut) showProblem(e, $('#people')); }
+}
+const sendInvite = p => api.run('invite_staff', { p_email: p.email, p_name: p.name, p_initials: p.initials, p_role: p.role });
+function invited(v) {
+  start('Invite', `${about(v, `${ROLE[v.role]} · ${esc(v.email)}<br>${v.run_out ? 'The link has run out.' : `The link works until ${storeDate(v.expires_at)}.`}`)}<div id="problem"></div>
+    ${button('again', 'Make a new link', 'go')}<p class="muted">The old link stops working.</p>${button('drop', 'Cancel this invite')}`);
+  setBack(staff);
+  $('#again').onclick = ev => busy(ev.currentTarget, async () => { linkReady(v, await sendInvite(v), true); });
+  $('#drop').onclick = ev => { if (confirm(`Cancel the invite for ${v.name}? The link will stop working.`)) busy(ev.currentTarget, async () => { await api.run('cancel_invite', { p_id: v.id }); toast('Cancelled'); staff(); }); };
+}
+// The link is shown only here, once. The part after # is never sent to the website that holds the app.
+function linkReady(p, token, isNew) {
+  const link = `${location.origin}${location.pathname}#join=${token}`, first = p.name.split(' ')[0];
+  const text = isNew ? `Hi ${first}! Here is your link to the Style Encore Backstock Manager app. Open it to choose your password. It works once, for 7 days: ${link}`
+    : `Hi ${first}! Open this link to choose a new password for the Backstock Manager app. It works once, for 1 day: ${link}`;
+  start(isNew ? 'Invite ready' : 'Link ready', `<p class="note good">${isNew ? 'The invite' : 'The password link'} for ${esc(first)} is ready. Now send it.</p><div id="problem"></div>
+    ${navigator.share ? button('send', 'Send the link', 'go') : ''}${button('copy', 'Copy the message', navigator.share ? 'plain' : 'go')}
+    <p class="muted">Send it only to ${esc(first)}. It works once, for ${isNew ? '7 days' : '1 day'}. If it gets lost, make a new one from the staff list.</p>${button('done', 'Done')}`);
+  setBack(staff);
+  let sent = false;
+  unsaved = null;
+  if ($('#send')) $('#send').onclick = async () => { try { await navigator.share({ text }); sent = true; } catch (e) { if (e.name !== 'AbortError') showProblem(new Error('That didn\'t open. Tap Copy the message, then paste it into a text.')); } };
+  $('#copy').onclick = async () => {
+    try { await navigator.clipboard.writeText(text); sent = true; toast('Copied. Paste it into a text.'); }
+    catch { $('#problem').innerHTML = `<div class="field"><label for="msg">Copy this message</label><textarea id="msg" rows="6" readonly>${esc(text)}</textarea></div>`; $('#msg').select(); sent = true; }
+  };
+  const out = () => { if (sent || confirm('Leave without sending the link? It won\'t be shown again.')) staff(); };
+  $('#done').onclick = out; $('#back').onclick = out;
 }
 
 // Owner only: the brands and drops staff can pick from
@@ -1751,6 +1839,7 @@ async function itemsPerBin() {
 // ---------------------------------------------------------------- start
 $('#testbar').hidden = cfg.env === 'live';
 const practice = location.hostname === '127.0.0.1' && new URLSearchParams(location.search).has('practice');
-if (practice) { api = await (await import('../tests/practice-api.js')).practiceApi(); signIn(); }
+if (practice) { api = await (await import('../tests/practice-api.js')).practiceApi(); joinCode() !== undefined ? join(joinCode()) : signIn(); }
 else if (!cfg.supabaseUrl || !cfg.publishableKey) start('Backstock Manager', problem('This copy of the app is not connected to a database yet.'), false);
-else { api = supabaseApi(cfg); enter(); }
+else { api = supabaseApi(cfg); joinCode() !== undefined ? join(joinCode()) : enter(); }
+addEventListener('hashchange', () => { if (joinCode() !== undefined) location.reload(); });

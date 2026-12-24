@@ -70,6 +70,8 @@ export function supabaseApi({ supabaseUrl, publishableKey, env }) {
     setLocationName: (code, name) => call(`/rest/v1/locations?code=eq.${code}`, { method: 'PATCH', body: { name } }),
     addLabel: name => call('/rest/v1/special_labels', { method: 'POST', body: { name } }),
     setLabelActive: (id, active) => call(`/rest/v1/special_labels?id=eq.${id}`, { method: 'PATCH', body: { active } }),
-    setStaffActive: (id, active) => call(`/rest/v1/staff?id=eq.${id}`, { method: 'PATCH', body: { active } }),
+    setStaff: (id, change) => call(`/rest/v1/staff?id=eq.${id}`, { method: 'PATCH', body: change }),   // change: { active } or { role }
+    // An invite or password link. Nobody is signed in yet: the link itself is the proof.
+    staffLink: (token, password) => send('/functions/v1/staff-link', { method: 'POST', body: { token, password } }),
   };
 }
