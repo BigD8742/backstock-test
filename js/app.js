@@ -1,4 +1,4 @@
-import { supabaseApi } from './api.js?v=20';   // raise v here and in index.html with every update
+import { supabaseApi } from './api.js?v=21';   // raise v here and in index.html with every update
 
 const cfg = window.BSM_CONFIG;
 const $ = (s, el = document) => el.querySelector(s);
@@ -248,12 +248,12 @@ function wireNewLabel() {
     finally { btn.disabled = false; }
   };
 }
+const subField = (id, label = 'Subcategory', none = 'Choose…') => `<div class="field"><label for="sub">${label}</label><select id="sub"><option value="">${none}</option>${
+  [...new Set(lists.subcategories.map(s => s.season))].map(se => `<optgroup label="${esc(se)}">${lists.subcategories.filter(s => s.season === se && (s.active || s.id === id)).map(s =>
+    `<option value="${s.id}"${s.id === id ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}</optgroup>`).join('')}</select></div>`;
 function detailFields(b = {}, askPlace = true) {
-  const seasons = [...new Set(lists.subcategories.map(s => s.season))];
   return `
-    <div class="field"><label for="sub">Subcategory</label><select id="sub"><option value="">Choose…</option>${seasons.map(se =>
-      `<optgroup label="${esc(se)}">${lists.subcategories.filter(s => s.season === se && (s.active || s.id === b.subcategory_id)).map(s =>
-        `<option value="${s.id}"${s.id === b.subcategory_id ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}</optgroup>`).join('')}</select></div>
+    ${subField(b.subcategory_id)}
     ${radios('color', 'Label color', lists.colors.filter(c => c.active || c.code === b.label_color).map(c => ({ value: c.code, text: c.code, dot: COLORS[c.code] })), b.label_color)}
     <div id="colorwarn"></div>
     ${askPlace ? places('Location', b.location_code) : ''}
@@ -494,12 +494,15 @@ function checkSheet(lines, facts) {
         else if (v.action === 'emptied' && s.status === 'Empty') ask(`The app already shows bin ${v.bin} as empty. Is the number right?`, leave('Number is right, leave this out'));
         else if (v.action === 'moved' && s.place === v.location) ask(`The app already has bin ${v.bin} in ${siteName(s.place)}. Is the number right?`, leave('Number is right, leave this out'));
         else if (s.status === 'Active' && sub && s.sub !== sub.id && !v.ok.includes('mismatch'))
-          ask(`The sheet says ${sub.name}, but bin ${v.bin} should have ${was} in it. Is the number right?`, allow(`Yes, ${verb} bin ${v.bin}`, 'mismatch'));
+          ask(`This line says ${sub.name}, but ${s.from ? 'an earlier line on this sheet' : 'the app'} says bin ${v.bin} holds ${was}. Which is right?`,
+            say(was, x => { x.subcategory_id = s.sub; }),
+            // corrects whatever said the bin was filled: the earlier line, or the bin itself
+            { text: sub.name, right: { sub, from: s.from, bin: v.bin } });
       }
     }
     if (s.status === 'Disposed') continue;
     // what the bin looks like after this line, for the lines that follow
-    if (v.action === 'filled') Object.assign(s, { status: 'Active', sub: sub?.id, packed: v.date, place: v.location });
+    if (v.action === 'filled') Object.assign(s, { status: 'Active', sub: sub?.id, packed: v.date, place: v.location, from: r });
     else if (v.action === 'emptied') { if (s.status || v.ok.includes('new')) s.status = 'Empty'; }
     else if (s.status) s.place = v.location;
     if (v.date > s.latest) s.latest = v.date;
@@ -557,7 +560,20 @@ function reviewSheet(sheet, note = '') {
     });
     // the next question slides into the same spot, so a double tap must not answer it
     const tap = (sel, work) => document.querySelectorAll(sel).forEach(b => { b.onclick = () => { if (Date.now() - drawnAt > 450) work(b); }; });
-    tap('[data-pick]', b => { const r = asks[b.dataset.ask]; change(b, r, r.ask.options[b.dataset.pick].set); });
+    tap('[data-pick]', b => {
+      const r = asks[b.dataset.ask], { set, right } = r.ask.options[b.dataset.pick];
+      if (set) return change(b, r, set);
+      const { sub, from, bin } = right;
+      if (from) return change(b, from, v => { v.subcategory_id = sub.id; v.label_color = sub.usual_color || v.label_color; });
+      if (!confirm(`This corrects bin ${bin} in the app to ${sub.name} now, before the sheet is saved. OK?`)) return;
+      busy(b, async () => {
+        const now = await findBin(bin);
+        await api.run('edit_bin', { p_bin_no: bin, p_subcategory_id: sub.id, p_label_color: sub.usual_color || now.label_color, p_location: now.location_code,
+          p_packed_on: now.packed_on, p_item_count: now.item_count, p_first_out: now.first_out, p_notes: now.notes, p_labels: now.labels });
+        sheet.facts.delete(bin); await binFacts(sheet.facts, [bin]);
+        if (at === screenNo) draw();
+      });
+    });
     tap('[data-drop]', b => change(b, row(b.dataset.drop), v => { v.skip = true; }));
     tap('[data-back]', b => change(b, row(b.dataset.back), v => { v.skip = false; }));
     tap('[data-fix]', b => fixLine(row(b.dataset.fix), keep, () => reviewSheet(sheet)));
@@ -593,7 +609,7 @@ function fixLine({ l, v }, keep, back) {
     if (did === 'filled') {
       $('#rest').innerHTML = detailFields({ ...v, location_code: v.location || 'BR', packed_on: date, labels: v.labels.map(knownLabel).filter(Boolean) });
       wireDetails();
-    } else $('#rest').innerHTML = did ? `${dateField('Date', date)}${did === 'moved' ? places('Moved to', v.action === 'moved' ? v.location : null) : ''}` : '';
+    } else $('#rest').innerHTML = did ? `${dateField('Date', date)}${did === 'moved' ? places('Moved to', v.action === 'moved' ? v.location : null) : ''}${subField(v.subcategory_id, 'What the sheet says is in it', 'Not written')}` : '';
     if (did && !date) $('#date').value = '';
     unsaved = () => typed;
   };
@@ -611,6 +627,7 @@ function fixLine({ l, v }, keep, back) {
       const d = details(bin);
       Object.assign(n, { subcategory_id: d.p_subcategory_id, label_color: d.p_label_color, location: d.p_location, labels: d.p_labels || [], first_out: d.p_first_out, notes: d.p_notes });
     }
+    else n.subcategory_id = Number($('#sub').value) || null;
     if (action === 'moved' && !(n.location = picked('loc'))) throw new Error('Please pick where it went.');
     await keep(l, n);
     if (at === screenNo) back();
