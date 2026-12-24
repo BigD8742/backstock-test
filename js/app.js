@@ -1,4 +1,4 @@
-import { supabaseApi } from './api.js?v=14';   // raise v here and in index.html with every update
+import { supabaseApi } from './api.js?v=15';   // raise v here and in index.html with every update
 
 const cfg = window.BSM_CONFIG;
 const $ = (s, el = document) => el.querySelector(s);
@@ -500,7 +500,8 @@ async function countHome() {
   }
   if (at !== screenNo) return;
   const open = rows.filter(r => !r.finished_at), done = rows.filter(r => r.finished_at).slice(0, 8);
-  $('#spots').innerHTML = `<div class="rows">${lists.locations.filter(l => l.active).map(l => {
+  // Counts are for bins in storage; the floor holds loose items, so it isn't offered
+  $('#spots').innerHTML = `<div class="rows">${lists.locations.filter(l => l.active && l.code !== 'FL').map(l => {
     const o = open.find(r => r.location_code === l.code);
     return `<button data-spot="${l.code}">${placeIcon(l.code)}<span><b>${esc(l.name)}</b><small>${o ? `Started ${showDate(o.counted_on)} by ${esc(o.counted_by)}` : 'Start a count'}</small>${o ? '<em class="going">In progress</em>' : ''}</span></button>`;
   }).join('')}</div>${done.length ? `<h2>Finished counts</h2><ul class="list">${done.map(r =>
