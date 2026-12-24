@@ -183,6 +183,10 @@ ul.list li small .dot { display: inline-block; width: 13px; height: 13px; margin
 .savebar .note { margin-bottom: 10px; }
 .err { color: var(--bad); }
 
+/* A blank sheet to print, shown small. The page inside is a full letter page: 816 x 1056 */
+.preview { position: relative; width: 100%; aspect-ratio: 816 / 1056; overflow: hidden; margin-top: 16px; background: #fff; border: 1px solid var(--line); border-radius: 8px; }
+.preview iframe { position: absolute; top: 0; left: 0; width: 816px; height: 1056px; border: 0; transform-origin: 0 0; pointer-events: none; }
+
 /* Reports: a table on the phone, a clean page on paper */
 #paper { margin-top: 20px; }
 .papertop h1 { font: 700 22px/1.2 var(--serif); margin: 0; } .papertop p { margin: 4px 0 0; color: var(--muted); font-size: 15px; }

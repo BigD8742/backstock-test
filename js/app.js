@@ -1,5 +1,5 @@
-import { supabaseApi } from './api.js?v=28';   // raise v here, on the next line and in index.html with every update
-import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=28';
+import { supabaseApi } from './api.js?v=29';   // raise v here, on the next line and in index.html with every update
+import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=29';
 
 const cfg = window.BSM_CONFIG;
 const $ = (s, el = document) => el.querySelector(s);
@@ -388,8 +388,10 @@ async function sheetsHome(note = '') {
   const at = start('Paper sheets', `${note}<p class="muted">Check what was written on a paper sheet, then save it all at once.</p>
     ${lists.reader ? `<div class="rows addphoto"><button id="photo">${icon('camera')}<span><b>Add a photo of a sheet</b><small>Take one photo of each page</small></span></button></div>` : ''}
     <div id="waiting"><p class="muted">Loading…</p></div>
+    <div class="rows one"><button id="blank">${icon('sheet')}<span><b>Print blank sheets</b><small>Always the newest version</small></span></button></div>
     ${cfg.env === 'test' ? `${button('made', 'Make a practice page')}<p class="muted">Makes up a page with new bin numbers in the 900s, so you can try the questions.</p>` : ''}
     <div id="problem"></div>`);
+  $('#blank').onclick = () => blankSheets(sheetsHome);
   if ($('#photo')) {
     let kept = [];
     $('#photo').onclick = () => photoPages(kept.map(p => showPage({ ...p, kept: true })));
@@ -414,6 +416,52 @@ async function sheetsHome(note = '') {
     if (saved.length) wireFold('savedbar', 'savedlist', SAVED, () => { $('#savedlist').innerHTML = `<ul class="list">${saved.map(b => `<li>${icon('sheet')}<span>${b.saved} change${Number(b.saved) === 1 ? '' : 's'}<small>from ${b.lines} lines</small></span><small>${day(b.closed_at)}<br>${esc(b.closed_by)}</small></li>`).join('')}</ul>`; });
     document.querySelectorAll('[data-sheet]').forEach(b => { b.onclick = () => openSheet(Number(b.dataset.sheet)); });
   } catch (e) { if (at === screenNo || e.signedOut) showProblem(e, $('#waiting')); }
+}
+
+// Blank sheets to print. The list, the names and the pages all come from sheets/sheets.html, fetched fresh each time,
+// so a changed or new sheet shows up here without anyone updating the app.
+const fresh = async file => {
+  const r = await fetch(`sheets/${file}${file.includes('?') ? '&' : '?'}t=${Date.now()}`, { cache: 'no-store' }).catch(() => null);
+  if (!r?.ok) throw new Error('The sheets could not be loaded. Check your signal and try again.');
+  return r;
+};
+async function blankSheets(back) {
+  const at = start('Print blank sheets', '<div id="problem"></div><div id="blanks"><p class="muted">Loading…</p></div>');
+  setBack(back);
+  try {
+    const page = new DOMParser().parseFromString(await (await fresh('sheets.html')).text(), 'text/html');
+    if (at !== screenNo) return;
+    const all = [...page.querySelectorAll('.sheet')].map(s => ({ ...s.dataset, file: s.dataset.id.split(' ')[0].toLowerCase(), version: s.dataset.id.split(' ')[1] }));
+    $('#blanks').innerHTML = `<p class="muted">Pick a sheet. These are always the newest ones.</p><div class="rows">${all.map((s, i) =>
+      `<button data-blank="${i}">${icon('sheet')}<span><b>${esc(s.name)}</b><small>${esc(s.about)}</small></span></button>`).join('')}</div>`;
+    document.querySelectorAll('[data-blank]').forEach(b => { b.onclick = () => blankSheet(all[b.dataset.blank], () => blankSheets(back)); });
+  } catch (e) { if (at === screenNo) { $('#blanks').innerHTML = button('retry', 'Try again'); $('#retry').onclick = () => blankSheets(back); showProblem(e); } }
+}
+// iPhones shrink or split a printed web page, so there the button hands over a PDF, and Print is in Apple's list
+const isApple = () => /iP(hone|ad|od)/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+async function blankSheet(s, back) {
+  const at = start(s.name, `<button class="go" id="print" disabled>Loading…</button><p class="muted" id="how"></p><div id="problem"></div>
+    <div class="preview"><iframe title="${esc(s.name)}" tabindex="-1"></iframe></div><p class="muted">Version ${esc(s.version.replace('v', ''))}. The black corner squares help the app read the sheet, so print the whole page.</p>`);
+  setBack(back);
+  const frame = $('.preview iframe'), go = $('#print');
+  const fit = () => { if (frame.isConnected) frame.style.transform = `scale(${frame.parentNode.clientWidth / 816})`; else removeEventListener('resize', fit); };
+  addEventListener('resize', fit); fit();
+  const ready = (how, work) => { go.disabled = false; go.textContent = 'Print'; $('#how').textContent = how; go.onclick = work; };
+  try {
+    const shown = new Promise(done => { frame.onload = done; });
+    frame.src = `sheets/sheets.html?only=${s.file}&t=${Date.now()}`;
+    if (isApple() && navigator.canShare) {
+      const pdf = new File([await (await fresh(`${s.file}.pdf`)).blob()], `${s.name}.pdf`, { type: 'application/pdf' });
+      if (at !== screenNo) return;
+      if (navigator.canShare({ files: [pdf] })) return ready('Tap Print here, then slide up and tap Print in the list. Pick your printer and how many copies.', async () => {
+        try { await navigator.share({ files: [pdf] }); } catch (e) { if (e.name !== 'AbortError') showProblem(new Error('The print list did not open. Please try again.')); }
+      });
+    }
+    await shown;
+    if (at !== screenNo) return;
+    if (!frame.contentDocument?.querySelector('.sheet')) throw new Error('The sheets could not be loaded. Check your signal and try again.');
+    ready('Pick your printer and how many copies. Leave the size at 100%.', () => { frame.contentWindow.focus(); frame.contentWindow.print(); });
+  } catch (e) { if (at === screenNo) { showProblem(e); go.disabled = false; go.textContent = 'Try again'; go.onclick = () => blankSheet(s, back); } }
 }
 
 // Photos of the pages, one per page. They stay on this phone until someone taps Read.
@@ -1345,7 +1393,9 @@ const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 async function countHome() {
   section = 'count';
   const at = start('Backstock Manager', `<p class="hello">Count</p><p class="muted">Pick a location, then type each bin you find.</p>
-    <div id="problem"></div><div id="spots"><p class="muted">Loading…</p></div>`, false);
+    <div id="problem"></div><div id="spots"><p class="muted">Loading…</p></div>
+    <div class="rows one"><button id="blank">${icon('sheet')}<span><b>Print blank sheets</b><small>To count on paper</small></span></button></div>`, false);
+  $('#blank').onclick = () => blankSheets(countHome);
   let rows, shown = 8;
   // Open counts come first (5 at most, one per location), then the newest finished ones, plus one more to know if there are older
   const load = () => api.read('count_sessions', `cancelled=is.false&order=finished_at.desc,id.desc&limit=${shown + 6}`);

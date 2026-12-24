@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- The one original of the paper sheets. The app's Print blank sheets screen lists every .sheet here by its data-name and data-about.
+     After a change: raise the v number in data-id, run tools/build-sheets.sh, commit, then tools/publish-test.sh. -->
+<title>Backstock Manager: printable sheets</title>
+<style>
+  /* Letter portrait, like the store's own log. Each .sheet is one printed page. */
+  @page { size: letter portrait; margin: 0.3in; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #e9e9e4; font-family: Arial, Helvetica, sans-serif; color: #111; }
+  .screen-note { max-width: 7.9in; margin: 16px auto; font-size: 14px; line-height: 1.45; background: #fff; padding: 12px 16px; border-left: 4px solid #c25a00; }
+  .sheet { position: relative; width: 7.9in; height: 10.35in; margin: 16px auto; background: #fff; padding: 0.32in 0.3in 0.3in; box-shadow: 0 1px 6px rgba(0,0,0,.18); overflow: hidden; display: flex; flex-direction: column; }
+  @media print {
+    body { background: #fff; }
+    .screen-note { display: none; }
+    .sheet { margin: 0; box-shadow: none; break-after: page; }
+    .sheet:last-of-type { break-after: auto; }
+  }
+  /* ?only=count shows just that sheet, for the app */
+  .only { background: #fff; } .only .sheet { margin: 0.3in; box-shadow: none; }
+  @media print { .only .sheet { margin: 0; } }
+  /* Corner marks: help the scan reader find and straighten the page */
+  .mk { position: absolute; width: 0.18in; height: 0.18in; background: #000; }
+  .mk.tl { top: 0.06in; left: 0.06in; } .mk.tr { top: 0.06in; right: 0.06in; }
+  .mk.bl { bottom: 0.06in; left: 0.06in; } .mk.br { bottom: 0.06in; right: 0.06in; }
+
+  .top { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.2in; }
+  h1 { font-size: 20px; margin: 0; }
+  .sub { font-size: 11.5px; line-height: 1.45; margin: 3px 0 0; }
+  .sheetid { font: 9.5px "Courier New", monospace; white-space: nowrap; padding-top: 5px; }
+  .hdr { display: flex; flex-wrap: wrap; align-items: center; gap: 0.08in 0.32in; margin: 0.09in 0 0.08in; font-size: 12px; font-weight: bold; }
+  .hdr .f { display: flex; align-items: center; gap: 6px; }
+  .line { display: inline-block; border-bottom: 1.2px solid #222; height: 0.24in; }
+  h2 { font-size: 13.5px; margin: 0.1in 0 0.04in; }
+  h2 small { font-size: 11px; font-weight: normal; }
+
+  .digits { display: inline-flex; vertical-align: middle; }
+  .bx { width: 0.26in; height: 0.29in; border: 1px solid #8a8a8a; border-right: none; background: #fff; }
+  .bx:last-child { border-right: 1px solid #8a8a8a; }
+  .cks { display: inline-flex; gap: 5px; vertical-align: middle; }
+  .ck { min-width: 0.27in; display: inline-flex; flex-direction: column; align-items: center; font-size: 8.5px; font-weight: bold; line-height: 1; }
+  .ck i { display: block; width: 0.18in; height: 0.18in; border: 1.3px solid #222; margin-bottom: 2px; background: #fff; }
+  .hdr .cks { gap: 11px; } .hdr .ck { font-size: 9.5px; }
+  .slash { color: #888; font-size: 17px; }
+
+  table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  table.fill { flex: 1; }
+  th { font-size: 11px; text-align: center; border: 1.2px solid #000; padding: 3px 1px; line-height: 1.15; }
+  th span { display: block; font-weight: normal; font-size: 8.5px; }
+  td { border: 1px solid #333; text-align: center; vertical-align: middle; padding: 0 2px; }
+  td.n { font-size: 10px; font-weight: bold; vertical-align: top; padding-top: 3px; }
+  .foot { font-size: 10px; line-height: 1.4; margin-top: 0.06in; }
+
+  .tellus { margin-top: 5px; padding: 5px 8px; border: 1.2px solid #222; font-size: 11px; line-height: 1.55; }
+  .tellus span { white-space: nowrap; margin-left: 10px; }
+
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 0.2in; flex: 1; margin-top: 0.08in; }
+  .two table { height: 100%; }
+  .two td.name { text-align: left; font-size: 11px; padding-left: 5px; }
+  .two td.code { font: bold 12px "Courier New", monospace; }
+
+  .codes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.15in; margin-top: 0.14in; align-items: start; }
+  .codes section { border: 1.3px solid #000; padding: 6px 8px; margin-bottom: 0.15in; }
+  .codes h3 { margin: 0 0 4px; font-size: 13px; padding: 3px 6px; }
+  .codes ol { list-style: none; margin: 0; padding: 0; font-size: 12px; line-height: 1.6; }
+  .codes ol b { display: inline-block; width: 0.32in; font: bold 13.5px "Courier New", monospace; }
+  .codes p { font-size: 11.5px; line-height: 1.5; margin: 4px 0; }
+  .c-green { background: #cfe8c4; } .c-orange { background: #f6c99a; } .c-white { background: #f2f2f2; outline: 1px solid #999; }
+  .c-yellow { background: #f7e98c; } .c-pink { background: #f5c3d6; }
+</style>
+</head>
+<body>
+<div class="screen-note">
+  <b>DRAFT, redrawn from the store's feedback.</b> The full count sheet is v3 (no Season column); the others are v2. Five letter pages, upright: 1 Store bin log, 2 Storage run sheet,
+  3 Full count sheet, 4 Items-per-bin list (one time), 5 Code card. Print at 100%. Leave the black corner squares on: they help the scan reader.
+</div>
+
+<!-- 1. STORE BIN LOG: everyday sheet, same column order as the store's own log -->
+<div class="sheet" data-id="LOG v2" data-name="Store bin log" data-about="Every day: new full bins and emptied bins">
+  <div class="top"><h1>Store bin log</h1></div>
+  <p class="sub"><b>New full bin:</b> tick <b>STOCK</b>. &nbsp; <b>Bin emptied onto the floor:</b> tick <b>FLOOR</b>. &nbsp; One bin per line. Mistake? Cross out the whole line.</p>
+  <div class="hdr"><span class="f">Year: 20 <span data-digits="2"></span></span><span class="f">Page: <span class="line" style="width:.5in"></span></span></div>
+  <table class="fill">
+    <colgroup><col style="width:.28in"><col style="width:.9in"><col style="width:.85in"><col><col style="width:.65in"><col style="width:1.08in"><col style="width:.95in"><col style="width:.65in"></colgroup>
+    <thead><tr><th>#</th><th>Bin #</th><th>Date</th><th>Subcategory<span>in words</span></th><th>Code<span>if you know it</span></th><th>Season</th><th>Location</th><th>Your<br>Initials</th></tr></thead>
+    <tbody data-rows="20" data-cols="bin,date,,code,season,where,"></tbody>
+  </table>
+  <div class="foot"><b>Season:</b> B = Basics · S/S = Spring/Summer · F/W = Fall/Winter &nbsp;&nbsp; <b>Men's?</b> Write "Men's" in the subcategory. &nbsp;&nbsp; <b>Special bins</b> (Spring Drop, Free People): write it with the subcategory.</div>
+</div>
+
+<!-- 2. STORAGE RUN -->
+<div class="sheet" data-id="RUN v2" data-name="Storage run sheet" data-about="Bins going to storage or coming back">
+  <div class="top"><h1>Storage run sheet</h1></div>
+  <p class="sub">One sheet for each storage location, each trip.</p>
+  <div class="hdr">
+    <span class="f">Date: <span class="line" style="width:1.1in"></span></span>
+    <span class="f">Storage: <span data-ticks="Public Storage,Home/Garage,Storage 3"></span></span>
+    <span class="f">Your initials: <span class="line" style="width:.8in"></span></span>
+  </div>
+  <h2>TAKING TO storage <small>(out of season or overstock)</small></h2>
+  <table class="fill">
+    <colgroup><col style="width:.28in"><col style="width:.9in"><col><col style="width:.65in"><col style="width:1.08in"></colgroup>
+    <thead><tr><th>#</th><th>Bin #</th><th>Subcategory<span>in words</span></th><th>Code<span>if you know it</span></th><th>Season</th></tr></thead>
+    <tbody data-rows="10" data-cols="bin,,code,season"></tbody>
+  </table>
+  <h2>BRINGING BACK to the store <small>Before you go, write what is needed. Add the bin # when you find it. Oldest date first.</small></h2>
+  <table class="fill">
+    <colgroup><col style="width:.28in"><col><col style="width:.9in"><col style="width:1.15in"><col style="width:1.2in"></colgroup>
+    <thead><tr><th>#</th><th>What is needed<span>such as "oldest long sleeves"</span></th><th>Bin #</th><th>Date on label<span>month / day / year</span></th><th>Went to</th></tr></thead>
+    <tbody data-rows="10" data-cols=",bin,date3,back"></tbody>
+  </table>
+  <div class="foot"><b>STOCK</b> = kept in the back room, still full. &nbsp; <b>FLOOR</b> = emptied onto the floor right away (no need to write it on the store bin log too).</div>
+</div>
+
+<!-- 3. FULL COUNT -->
+<div class="sheet" data-id="COUNT v3" data-name="Full bin count" data-about="Counting every bin in one place">
+  <div class="top"><h1>Full bin count</h1></div>
+  <p class="sub">Only for a full count of every bin. Write every bin you find, <b>even empty ones</b>. No need to count the items inside.</p>
+  <div class="hdr">
+    <span class="f">Where: <span data-ticks="Back Rm,Public Storage,Home/Garage,Storage 3"></span></span>
+    <span class="f">Date: <span class="line" style="width:.9in"></span></span>
+    <span class="f">Initials: <span class="line" style="width:.6in"></span></span>
+    <span class="f">Page: <span class="line" style="width:.4in"></span></span>
+  </div>
+  <table class="fill">
+    <colgroup><col style="width:.28in"><col style="width:.9in"><col style="width:1.15in"><col><col style="width:.65in"><col style="width:.5in"><col style="width:.5in"></colgroup>
+    <thead><tr><th>#</th><th>Bin #</th><th>Date on label<span>month / day / year</span></th><th>Subcategory<span>in words, see the bottom of the page</span></th><th>Code<span>if you know it</span></th><th>Empty</th><th>First<br>Out</th></tr></thead>
+    <tbody data-rows="20" data-cols="bin,date3,,code,one,one"></tbody>
+  </table>
+  <div class="foot"><b>Empty bin:</b> write the bin # and tick Empty. Leave the rest blank. &nbsp;&nbsp; <b>First Out:</b> tick only if the bin is marked First Out. &nbsp;&nbsp; <b>Men's?</b> Write "Men's".
+    <div class="tellus"><b>Please also write:</b>
+      <span><b>Dresses:</b> S/S or F/W, and Short or Maxi</span> <span><b>Skirts:</b> S/S, F/W or Basics</span> <span><b>Sweaters:</b> Heavy or Light</span>
+      <span><b>Coats:</b> F/W, Puffy or Blazers</span> <span><b>Athletic:</b> Tops, Bottoms, Shorts or Leggings</span></div></div>
+</div>
+
+<!-- 4. ITEMS PER BIN -->
+<div class="sheet" data-id="PERBIN v2" data-name="Items per bin" data-about="One time: how many items fit in a full bin">
+  <div class="top"><h1>How many items fit in a full bin?</h1></div>
+  <p class="sub">Fill this in <b>once</b>, a few at a time. Next time a bin is full or being emptied, count what's in it and write the number.
+    A second bin of the same kind makes the estimate better, but it's optional. Start with what you pack most. Skip any you don't use.</p>
+  <div class="two" id="perbin"></div>
+</div>
+
+<!-- 5. CODE CARD -->
+<div class="sheet" data-id="CODES v2" data-name="Code card" data-about="The code for each subcategory">
+  <div class="top"><h1>Subcategory code card</h1></div>
+  <p class="sub">Codes are optional. If you know the code, write it; if not, the words are enough.</p>
+  <div class="codes" id="codes"></div>
+</div>
+
+<script>
+  const LIST = {
+    green: ['GREEN · Spring/Summer', {11:'Dresses S/S Short',12:'Dresses S/S Maxi Long',13:'Tank Top/Sleeveless',14:'Shorts',15:'Capris/Shorts',16:'Skirts S/S',17:'Sandals S/S',18:'Holiday: July 4th',19:"Holiday: St. Pat's/Easter"}],
+    orange: ['ORANGE · Fall/Winter', {21:'Dresses Short F/W',22:'Dresses Maxi Long F/W',23:'Skirts F/W',24:'Coats/Jackets F/W',25:'Coats Puffy F/W',26:'Sweaters F/W Heavy',27:'Sweatshirt/Hoodie F/W',28:'Hats/Gloves/Scarfs F/W',29:'Boots Tall F/W',30:'Boots Ankle/Mid F/W',31:'Holiday: Fall/Halloween',32:'Holiday: Christmas'}],
+    white: ['WHITE · Basics', {41:'Long Sleeves',42:'Short Sleeves',43:'Sweaters Light',44:'Casual Pants',45:'Dress Pants',46:'Denim/Jeans',47:'Skirts Basics',48:'Coats: Blazers',49:'Athletic Tops',50:'Athletic Bottoms',51:'Athletic Shorts',52:'Athletic Leggings/Pants',53:'Shoes Basics',54:'Shoes Athletic',55:'Shoes Heels',56:'Accessories',57:'Handbags/Purses'}],
+    yellow: ["YELLOW · Men's", {61:"Men's Long Sleeves",62:"Men's Short Sleeves",63:"Men's Casual Pants",64:"Men's Denim/Jeans",65:"Men's Shorts",66:"Men's Coats/Jackets",67:"Men's Sweaters",68:"Men's Athletic Tops",69:"Men's Athletic Bottoms",70:"Men's Shoes"}],
+    pink: ['PINK · Storage', {91:'Seasonal Decor',92:'Supplies'}]
+  };
+  const digits = n => '<span class="digits">' + '<span class="bx"></span>'.repeat(n) + '</span>';
+  const ticks = l => '<span class="cks">' + l.map(x => '<span class="ck"><i></i>' + x + '</span>').join('') + '</span>';
+  const gap = '&nbsp;'.repeat(6), slash = '<span class="slash">/</span>';
+  const CELL = { bin: digits(3), code: digits(2), date: slash, date3: slash + gap + slash, season: ticks(['B','S/S','F/W']),
+    where: ticks(['STOCK','FLOOR']), back: ticks(['STOCK','FLOOR']), one: ticks(['']), '': '' };
+
+  document.querySelectorAll('.sheet').forEach(s => {
+    s.insertAdjacentHTML('afterbegin', ['tl','tr','bl','br'].map(c => '<div class="mk ' + c + '"></div>').join(''));
+    s.querySelector('.top').insertAdjacentHTML('beforeend', '<div class="sheetid">SE-BSM ' + s.dataset.id + '</div>');
+  });
+  document.querySelectorAll('[data-digits]').forEach(e => e.innerHTML = digits(+e.dataset.digits));
+  document.querySelectorAll('[data-ticks]').forEach(e => e.innerHTML = ticks(e.dataset.ticks.split(',')));
+  document.querySelectorAll('[data-rows]').forEach(b => {
+    const cols = b.dataset.cols.split(',').map(c => '<td>' + CELL[c] + '</td>').join('');
+    b.innerHTML = Array.from({ length: +b.dataset.rows }, (_, i) => '<tr><td class="n">' + (i + 1) + '</td>' + cols + '</tr>').join('');
+  });
+
+  const goods = ['green','orange','white','yellow'].flatMap(k => Object.entries(LIST[k][1]));   // no counts for decor and supplies
+  document.getElementById('perbin').innerHTML = [goods.slice(0, 24), goods.slice(24)].map(part =>
+    '<table><colgroup><col style="width:.4in"><col><col style="width:.88in"><col style="width:.88in"></colgroup><thead><tr><th>Code</th><th>Subcategory</th><th>1st bin<span>items</span></th><th>2nd bin<span>optional</span></th></tr></thead><tbody>' +
+    part.map(([c, n]) => '<tr><td class="code">' + c + '</td><td class="name">' + n + '</td><td>' + digits(3) + '</td><td>' + digits(3) + '</td></tr>').join('') + '</tbody></table>').join('');
+
+  const card = k => '<section><h3 class="c-' + k + '">' + LIST[k][0] + '</h3><ol>' + Object.entries(LIST[k][1]).map(([c, n]) => '<li><b>' + c + '</b>' + n + '</li>').join('') + '</ol></section>';
+  document.getElementById('codes').innerHTML =
+    '<div>' + card('green') + card('orange') + '</div><div>' + card('white') + card('pink') + '</div><div>' + card('yellow') +
+    '<section><h3>Writing tips</h3><p>One digit in each box.</p><p>Write "short sleeve" in words. <b>S/S</b> can also mean Spring/Summer.</p><p>Write "Men\'s" for men\'s bins.</p><p>Mistake? Cross out the whole line and use the next one.</p><p>Dark pen is easiest to read.</p></section></div>';
+
+  const only = new URLSearchParams(location.search).get('only');
+  if (only) {
+    document.body.classList.add('only');
+    document.querySelectorAll('.screen-note, .sheet').forEach(s => { if (s.dataset.id?.split(' ')[0].toLowerCase() !== only) s.remove(); });
+  }
+</script>
+</body>
+</html>
