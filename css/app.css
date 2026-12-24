@@ -13,6 +13,8 @@
 body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.4 -apple-system, "Segoe UI", Roboto, Arial, sans-serif; }
 [hidden] { display: none !important; }
 #testbar { background: var(--test); color: var(--ink); text-align: center; font-weight: 700; font-size: 14px; padding: calc(6px + env(safe-area-inset-top)) 8px 6px; position: sticky; top: 0; z-index: 5; }
+#update { display: block; position: sticky; top: 0; z-index: 5; width: 100%; min-height: 52px; border: 0; background: #2f6f66; color: #fff; font: inherit; font-weight: 700; }
+#update[hidden] { display: none; }
 #top { background: var(--charcoal); color: #fff; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 60px; padding: 6px 14px; border-bottom: 4px solid #d2b887; }
 #top h1 { font: 700 21px/1.2 var(--serif); margin: 0; }
 #top h1 { display: flex; align-items: center; gap: 10px; }
@@ -141,7 +143,7 @@ tr:last-child td { border-bottom: 0; } td small { display: block; color: var(--m
 @media print {
   @page { margin: 0.5in; }
   body { background: #fff; font-size: 11pt; }
-  #testbar, #top, #nav, #toast, .noprint { display: none !important; }
+  #testbar, #update, #top, #nav, #toast, .noprint { display: none !important; }
   main { max-width: none; padding: 0; } #paper { margin: 0; }
   .scroll { overflow: visible; border: 0; border-radius: 0; margin-top: 6pt; }
   table { font-size: 10pt; } th, td { border: 1px solid #999 !important; padding: 3pt 5pt; }

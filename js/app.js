@@ -1,4 +1,4 @@
-import { supabaseApi } from './api.js?v=11';   // raise v here and in index.html with every update
+import { supabaseApi } from './api.js?v=12';   // raise v here and in index.html with every update
 
 const cfg = window.BSM_CONFIG;
 const $ = (s, el = document) => el.querySelector(s);
@@ -81,6 +81,30 @@ async function busy(btn, work) {
   try { await work(); } catch (e) { if (at === screenNo || e.signedOut) showProblem(e); }
   finally { btn.disabled = false; btn.textContent = label; }
 }
+
+// ---------------------------------------------------------------- new versions
+// Looks for a newer posted version when the app opens and each time someone comes back to it. The ?v= number in
+// index.html is the version. The address gets ?v= too, so the phone and GitHub can't hand back an older saved copy.
+const VERSION = Number(new URL(import.meta.url).searchParams.get('v'));
+let lastCheck = 0;
+async function checkVersion() {
+  if (document.hidden || Date.now() - lastCheck < 60000) return;
+  lastCheck = Date.now();
+  try {
+    const page = await (await fetch(`${location.pathname}?check=${Date.now()}`, { cache: 'no-store' })).text();
+    const newest = Number(page.match(/js\/app\.js\?v=(\d+)/)?.[1]);
+    if (!(newest > VERSION)) return;
+    const bar = $('#update');
+    bar.hidden = false;
+    bar.onclick = () => {
+      if ([...document.querySelectorAll('button')].some(b => b.textContent === 'Saving…')) return;   // let a save finish
+      leave(() => { const u = new URL(location.href); u.searchParams.set('v', newest); location.replace(u); });
+    };
+  } catch { /* no signal: try again next time */ }
+}
+document.addEventListener('visibilitychange', checkVersion);
+addEventListener('pageshow', checkVersion);
+checkVersion();
 
 // ---------------------------------------------------------------- sign in
 function signIn(message) {
