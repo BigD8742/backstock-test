@@ -89,6 +89,13 @@ ul.list small.assumed { color: #5f3d00; }
 .look img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .look.near { overflow: auto; } .look.near img { width: 270%; max-width: none; height: auto; }
 .look.wait { opacity: .4; }
+.pagecard p { margin: 4px 0 0; } .pagecard .go { margin-top: 12px; } .pagecard .soft { width: 100%; margin-top: 10px; }
+/* One line cut out of the photo: twice the width of the screen, so handwriting is big enough to read */
+.cut { display: block; width: 100%; min-height: 40px; margin: 6px 0 8px; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: #ece4db; overflow-x: auto; overflow-y: hidden; }
+.cut img { display: block; width: 200%; max-width: none; height: auto; }
+.ask input[type=date] { width: 100%; margin-top: 8px; }
+.whole { width: 100%; max-width: 760px; height: 100dvh; max-height: none; margin: 0 auto; padding: 12px; border: 0; background: var(--card); }
+.whole .go { margin: 0 0 10px; } .whole div { height: calc(100% - 74px); overflow: auto; } .whole img { display: block; width: 220%; max-width: none; height: auto; }
 
 /* The eye in a password box */
 .pw { position: relative; display: block; }

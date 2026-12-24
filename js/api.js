@@ -9,21 +9,22 @@ export function supabaseApi({ supabaseUrl, publishableKey, env }) {
     session = s;
     try { s ? localStorage.setItem(KEY, JSON.stringify(s)) : localStorage.removeItem(KEY); } catch { /* private mode */ }
   }
-  async function send(path, { method = 'GET', body, token } = {}) {
+  async function send(path, { method = 'GET', body, token, picture } = {}) {   // picture: a photo to send, or true to get one back
     let r;
     try {
       r = await fetch(supabaseUrl + path, {
         method,
-        headers: { apikey: publishableKey, 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-        body: body === undefined ? undefined : JSON.stringify(body),
+        headers: { apikey: publishableKey, 'Content-Type': picture instanceof Blob ? 'image/jpeg' : 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        body: picture instanceof Blob ? picture : body === undefined ? undefined : JSON.stringify(body),
       });
     } catch {
       throw Object.assign(new Error('No connection. Check your signal, then check the bin before trying again.'), { offline: true });
     }
+    if (picture === true && r.ok) return r.blob();
     const text = await r.text();
     let data = null;
     try { data = text ? JSON.parse(text) : null; } catch { /* not JSON */ }
-    if (!r.ok) throw Object.assign(new Error(data?.message || data?.msg || data?.error_description || `Something went wrong (${r.status}).`), { status: r.status });
+    if (!r.ok) throw Object.assign(new Error(data?.message || data?.msg || data?.error_description || `Something went wrong (${r.status}).`), { status: r.status, code: data?.error });
     return data;
   }
   const fromAuth = d => ({ access_token: d.access_token, refresh_token: d.refresh_token, expires_at: Date.now() + d.expires_in * 1000, user_id: d.user.id });
@@ -60,6 +61,11 @@ export function supabaseApi({ supabaseUrl, publishableKey, env }) {
     changePassword: password => call('/auth/v1/user', { method: 'PUT', body: { password } }),
     read: (table, query = '') => call(`/rest/v1/${table}${query ? '?' + query : ''}`),
     run: (action, args) => call(`/rest/v1/rpc/${action}`, { method: 'POST', body: args }),
+    // Photos of paper sheets, in private storage. Sending one twice is fine: the first copy stays.
+    sendPhoto: (folder, name, blob) => call(`/storage/v1/object/sheet-photos/${folder}/${name}.jpg`, { method: 'POST', picture: blob })
+      .catch(e => { if (e.status !== 409 && e.code !== 'Duplicate') throw e; }),
+    photo: (folder, name) => call(`/storage/v1/object/authenticated/sheet-photos/${folder}/${name}.jpg`, { picture: true }),
+    readPage: page => call('/functions/v1/read-sheet', { method: 'POST', body: { page } }),
     setItemsPerBin: (id, n) => call(`/rest/v1/subcategories?id=eq.${id}`, { method: 'PATCH', body: { items_per_bin: n } }),
     setLocationName: (code, name) => call(`/rest/v1/locations?code=eq.${code}`, { method: 'PATCH', body: { name } }),
     addLabel: name => call('/rest/v1/special_labels', { method: 'POST', body: { name } }),

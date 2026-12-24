@@ -50,3 +50,22 @@ export async function preparePage(file, turns = 0) {
   img.src = '';
   return page;
 }
+
+// ---------------- pages waiting on this phone
+// iPhones sometimes close a web page while the camera is open, so each page is kept here until it has been sent.
+function store(mode, work) {
+  return new Promise((done, fail) => {
+    const open = indexedDB.open('bsm-photos', 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('pages', { keyPath: 'key' });
+    open.onerror = () => fail(open.error);
+    open.onsuccess = () => {
+      const db = open.result, t = db.transaction('pages', mode), ask = work(t.objectStore('pages'));
+      t.oncomplete = () => { db.close(); done(ask?.result); };
+      t.onerror = t.onabort = () => { db.close(); fail(t.error); };
+    };
+  });
+}
+// A phone that won't keep them (private browsing, or full) still works; the pages are just lost if the app closes
+export const keepPage = ({ url, ...page }) => store('readwrite', s => s.put(page)).then(() => true, () => false);
+export const forgetPage = key => store('readwrite', s => s.delete(key)).catch(() => {});
+export const keptPages = () => store('readonly', s => s.getAll()).then(all => all.sort((a, b) => a.at - b.at), () => []);
