@@ -1,5 +1,5 @@
-import { supabaseApi } from './api.js?v=31';   // raise v here, on the next line and in index.html with every update
-import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=31';
+import { supabaseApi } from './api.js?v=32';   // raise v here, on the next line and in index.html with every update
+import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=32';
 
 const cfg = window.BSM_CONFIG;
 const $ = (s, el = document) => el.querySelector(s);
@@ -1380,28 +1380,35 @@ function emptyBin(no, note = '') {
 
 // ---------------------------------------------------------------- look up / edit
 // Lists the full bins of a season, a subcategory or a special label, oldest first. Hidden while a bin number is typed.
+// The place narrows any of them, or lists everything there. It is kept until the app is closed, for someone working at one storage site.
 // from: { kind } or { label }, plus how far down the list was, so Back from a bin returns to the same place.
+let findPlace = '';
 function wireFind(at, from) {
   const show = () => { $('#find').hidden = $('#bin').value.length === 3; };
   $('#bin').addEventListener('input', show); show();
   let turn = 0;
   const list = async (now, y) => {
     const box = $('#found'), mine = ++turn;
-    if (!now.kind && !now.label) { box.innerHTML = ''; return; }
+    if (!now.kind && !now.label && !findPlace) { box.innerHTML = ''; return; }
     box.innerHTML = '<p class="muted">Looking…</p>';
     const what = now.label ? `labels=cs.${encodeURIComponent(`{${JSON.stringify(now.label)}}`)}`
-      : now.kind.startsWith('season:') ? `season=eq.${encodeURIComponent(now.kind.slice(7))}` : `subcategory_id=eq.${now.kind}`;
+      : !now.kind ? '' : now.kind.startsWith('season:') ? `season=eq.${encodeURIComponent(now.kind.slice(7))}` : `subcategory_id=eq.${now.kind}`;
     try {
-      const bins = await api.read('bins_now', `status=eq.Active&${what}&order=packed_on,bin_no`);
+      const all = await api.read('bins_now', `status=eq.Active${what && `&${what}`}&order=packed_on,bin_no`), bins = findPlace ? all.filter(b => b.location_code === findPlace) : all;
       if (at !== screenNo || mine !== turn) return;
-      const where = [...lists.locations.map(l => [l.name, l.code]), ['No location', null]].map(([n, c]) => [n, bins.filter(b => (b.location_code || null) === c).length]).filter(x => x[1]);
-      box.innerHTML = bins.length ? `<p class="muted"><b>${plural(bins.length, 'full bin')}</b>, oldest first<br>${where.map(([n, c]) => `${esc(n)}: ${c}`).join(' · ')}</p><ul class="list">${bins.map(b =>
-        `<li><span><b>${esc(b.bin_no)}</b> ${esc(b.subcategory)}<small>${esc(b.location || 'No location')} · packed ${showDate(b.packed_on)}</small></span><button data-open="${esc(b.bin_no)}">Open</button></li>`).join('')}</ul>`
-        : `<p class="muted">No full bins ${now.label ? 'with this label' : 'of this kind'}.</p>`;
+      const where = [...lists.locations.map(l => [l.name, l.code]), ['No location', null]].map(([n, c]) => [n, all.filter(b => (b.location_code || null) === c).length]).filter(x => x[1]);
+      const spread = where.map(([n, c]) => `${esc(n)}: ${c}`).join(' · '), here = findPlace && esc(placeName(findPlace));
+      const sum = !here ? `<b>${plural(all.length, 'full bin')}</b> everywhere, oldest first<br>${spread}`
+        : `<b>${bins.length ? plural(bins.length, 'full bin') : 'No full bins'} at ${here}</b>${bins.length ? ', oldest first' : ''}${now.kind || now.label ? `<br>${all.length} everywhere${all.length ? ` (${spread})` : ''}` : ''}`;
+      box.innerHTML = all.length ? `<p class="muted">${sum}</p>${!bins.length ? '' : `<ul class="list">${bins.map(b =>
+        `<li><span><b>${esc(b.bin_no)}</b> ${esc(b.subcategory)}<small>${esc(b.location || 'No location')} · packed ${showDate(b.packed_on)}</small></span><button data-open="${esc(b.bin_no)}">Open</button></li>`).join('')}</ul>`}`
+        : `<p class="muted">No full bins ${now.label ? 'with this label' : now.kind ? 'of this kind' : 'yet'}${now.kind || now.label ? ' anywhere' : ''}.</p>`;
       box.querySelectorAll('[data-open]').forEach(o => { o.onclick = () => editBin(o.dataset.open, { ...now, y: scrollY }); });
       if (y) scrollTo(0, y);
     } catch (e) { if ((at === screenNo && mine === turn) || e.signedOut) showProblem(e, box); }
   };
+  const chosen = () => ({ kind: $('#kind').value, label: picked('find') });
+  $('#place').onchange = () => { findPlace = $('#place').value; list(chosen()); };
   // one or the other: picking a kind clears the label, and the other way around
   $('#kind').onchange = () => { document.querySelectorAll('input[name=find]').forEach(r => { r.checked = false; }); list({ kind: $('#kind').value }); };
   document.querySelectorAll('input[name=find]').forEach(r => { r.onchange = () => { $('#kind').value = ''; list({ label: r.value }); }; });
@@ -1410,7 +1417,9 @@ function wireFind(at, from) {
 function editBin(no, from) {
   const at = start('Look up / Edit', `${binField}<div id="rest"></div>
     <div id="find"><div class="field"><label for="kind">Or find bins by season or subcategory</label><select id="kind"><option value="">Choose…</option>${kindOptions(from?.kind)}</select></div>
-      ${lists.labels?.length ? radios('find', 'Or by special label', lists.labels.map(l => ({ value: l.name, text: l.name })), from?.label) : ''}<div id="found"></div></div>`);
+      ${lists.labels?.length ? radios('find', 'Or by special label', lists.labels.map(l => ({ value: l.name, text: l.name })), from?.label) : ''}
+      <div class="field"><label for="place">Where?</label><select id="place"><option value="">Everywhere</option>${lists.locations.filter(l => l.active || l.code === findPlace).map(l =>
+        `<option value="${esc(l.code)}"${l.code === findPlace ? ' selected' : ''}>${esc(l.name)}</option>`).join('')}</select></div><div id="found"></div></div>`);
   setBin(no);
   wireFind(at, from);
   if (no && from) setBack(() => editBin(undefined, from));
