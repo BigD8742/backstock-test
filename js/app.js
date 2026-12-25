@@ -1,5 +1,5 @@
-import { supabaseApi } from './api.js?v=46';   // raise v here, on the next line and in index.html with every update
-import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=46';
+import { supabaseApi } from './api.js?v=47';   // raise v here, on the next line and in index.html with every update
+import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=47';
 
 const cfg = window.BSM_CONFIG;
 const $ = (s, el = document) => el.querySelector(s);
@@ -25,6 +25,7 @@ const ICONS = {
   onhand: '<path d="M5 9l11-5 11 5v14l-11 5-11-5zM5 9l11 5 11-5M16 14v14"/>',
   summary: '<path d="M5 27h22M9 27V17M16 27V6M23 27V12"/>',
   empties: '<path d="M5 11h22l-2 16H7zM3 7h26v4H3z"/>',
+  check: '<path d="M14 5a9 9 0 1 0 0 18a9 9 0 0 0 0-18zM20.500 20.500l7 7"/><path d="M10 14l3 3 5-6"/>',
   numbers: '<path d="M12 5l-3 22M23 5l-3 22M5 12h23M4 20h23"/>',
   checklist: '<path d="M5 8l2.500 2.500L12 6M5 20l2.500 2.500L12 18M17 9h10M17 21h10"/>',
   // one picture per location
@@ -346,7 +347,7 @@ function wireDetails() {
   const usual = () => lists.subcategories.find(s => s.id === Number($('#sub').value))?.usual_color;
   const warn = () => {
     const u = usual(), c = picked('color');
-    $('#colorwarn').innerHTML = u && c && u !== c ? `<p class="note warn">This subcategory usually has a ${esc(u)} label. Save anyway if the label really is ${esc(c)}.</p>` : '';
+    $('#colorwarn').innerHTML = u && c && u !== c ? `<p class="note warn">${lists.subcategories.find(s => s.id === Number($('#sub').value)).season === 'Men\'s' ? `Men's labels are always ${esc(u)}. If the label really is ${esc(c)}, check the subcategory.` : `This subcategory usually has a ${esc(u)} label. Save anyway if the label really is ${esc(c)}.`}</p>` : '';
   };
   $('#sub').onchange = () => {
     const box = usual() && $(`input[name=color][value="${usual()}"]`);
@@ -2265,7 +2266,11 @@ const REPORTS = {
 function reportsHome() {
   section = 'reports';
   start('Backstock Manager', `<p class="hello">Reports</p><p class="muted">Pick one to see it, then print it if you like.</p>
-    <div class="rows">${Object.entries(REPORTS).map(([k, [t, d]]) => `<button data-report="${k}">${icon(k)}<span><b>${t}</b><small>${d}</small></span></button>`).join('')}</div>`, false);
+    <div class="rows">${Object.entries(REPORTS).map(([k, [t, d]]) => `<button data-report="${k}">${icon(k)}<span><b>${t}</b><small>${d}</small></span></button>`).join('')}
+      <button id="tocheck">${icon('check')}<span><b>Check the data</b><small>Looks for mistakes and bins worth a look</small><em id="howmanyodd"></em></span></button></div>`, false);
+  $('#tocheck').onclick = () => checkData();
+  const at = screenNo;
+  loadOdd().then(d => { if (at !== screenNo) return; const n = d.odd.length + d.undone.length, tag = $('#howmanyodd'); tag.className = n ? 'going' : 'ok'; tag.textContent = n ? `${n} to check` : 'All good'; }, () => { /* the screen itself says what went wrong */ });
   document.querySelectorAll('[data-report]').forEach(b => { b.onclick = () => report(b.dataset.report); });
 }
 const table = (heads, rows) => `<div class="scroll"><table><thead><tr>${heads.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.map(r =>
@@ -2356,6 +2361,111 @@ async function report(kind, sub = null) {
   if ($('#where')) $('#where').onchange = draw;
   $('#print').onclick = () => print();
   draw();
+}
+
+// ---------------------------------------------------------------- check the data
+// Looks for bins whose data can't be right, or is worth a look. Checked fresh each time it is opened; nothing is ever changed by itself.
+// Each check: [code, title, hint, may an admin say "It's right"?]. Setup file 0016 remembers those answers until the bin changes.
+const CHECKS = [
+  ['color', 'Label color doesn\'t match', 'Fix the color, or the subcategory if that is the wrong one.', true],
+  ['away', 'Empty, but not in the Back Room', 'Empty bins are normally kept in the Back Room.', true],
+  ['place', 'No location', 'Every full bin needs a place.', false],
+  ['date', 'Packed in the future', 'Check the date on the label.', false],
+  ['number', 'Number far above the others', 'It may be a typing mistake.', true],
+  ['lost', 'Marked "Couldn\'t find it"', 'Look again, or say what happened to it.', false],
+  ['uncounted', 'Missing from the last count', 'Nobody found it there, and nothing has been recorded for it since.', true],
+  ['old', 'Packed more than 12 months ago', 'Is it still there, and still worth keeping?', true],
+  ['first', 'First Out, but off season', 'The First Out mark puts it at the top of the lists.', true],
+];
+const MISTAKES = ['color', 'away', 'place', 'date', 'number'];
+function findOdd(bins, counts) {
+  const odd = [], add = (code, b, words) => odd.push({ code, b, words }), day = today(), in12 = `${day.slice(0, 4) - 1}${day.slice(4)}`;
+  const use = bins.filter(b => b.status !== 'Disposed'), nums = use.map(b => Number(b.bin_no)).sort((a, b) => a - b);
+  // A jump of 100 or more with only 1 to 3 numbers after it. Too few bins in the app: the numbers say nothing yet.
+  const from = nums.length < 50 ? Infinity : nums.slice(-3).find((n, i, top) => n - (nums[nums.length - top.length + i - 1]) >= 100) ?? Infinity;
+  const last = {};
+  counts.filter(c => c.finished_at).forEach(c => { const l = last[c.location_code]; if (!l || c.finished_at > l.finished_at) last[c.location_code] = c; });
+  for (const b of use) {
+    const full = b.status === 'Active', usual = lists.subcategories.find(s => s.id === b.subcategory_id)?.usual_color;
+    const place = b.location || 'No location', packed = full ? `packed ${showDate(b.packed_on)}` : '';
+    if (full && usual && b.label_color !== usual) add('color', b, `${b.label_color || 'No color'}, should be ${usual}`);
+    if (!full && b.location_code !== 'BR') add('away', b, place);
+    if (full && (!b.location_code || b.location_code === 'FL')) add('place', b, `${b.location_code ? 'On the floor' : 'No location'} · ${packed}`);
+    if (full && b.packed_on > day) add('date', b, packed);
+    if (Number(b.bin_no) >= from) add('number', b, place);
+    const c = last[b.location_code];
+    if (b.missing_on) add('lost', b, `${place} · ${showDate(b.missing_on)} ${b.missing_initials || ''}`);
+    else if (c && new Date(b.updated_at) < new Date(c.finished_at) && [...c.missing, ...(c.missing_empty || [])].includes(b.bin_no)) add('uncounted', b, `${place} · counted ${storeDate(c.finished_at)}`);
+    if (full && b.packed_on < in12) add('old', b, `${place} · ${packed}`);
+    if (full && b.first_out && b.season === offSeason()) add('first', b, `${b.season} · ${place}`);
+  }
+  return odd;
+}
+async function loadOdd() {
+  const [bins, counts, right, sheets, asks] = await Promise.all([api.read('bins_now', 'order=bin_no'),
+    api.read('count_sessions', 'cancelled=is.false&order=finished_at.desc,id.desc&limit=60'),
+    lists.setup >= 16 ? api.read('data_ok_now') : [],
+    lists.sheets ? api.read('scan_batches_now', 'status=eq.open&order=added_at') : [],
+    lists.requests ? api.read('bin_requests_now', 'status=eq.pending&order=requested_at') : []]);
+  const ok = new Map(right.map(r => [`${r.check_code} ${r.bin_no}`, r])), all = findOdd(bins, counts), may = new Set(CHECKS.filter(c => c[3]).map(c => c[0]));
+  // Men's labels are yellow without exception (owner), so that one can't be waved through
+  const allowed = o => may.has(o.code) && !(o.code === 'color' && o.b.season === 'Men\'s'), said = o => allowed(o) && ok.get(`${o.code} ${o.b.bin_no}`);
+  const ago = (t, days) => Date.now() - new Date(t) > days * 864e5;
+  const undone = [
+    ...counts.filter(c => !c.finished_at && ago(c.started_at, 1)).map(c => ({ kind: 'checklist', title: `Count of ${placeName(c.location_code)}`, words: `Started ${showDate(c.counted_on)} by ${c.counted_by || ''}`, open: () => counting({ id: c.id, location_code: c.location_code }) })),
+    ...sheets.filter(b => ago(b.added_at, 1)).map(b => ({ kind: 'sheet', title: 'Sheet not saved yet', words: `${b.lines} lines · added ${storeDate(b.added_at)} by ${b.added_by}`, open: () => sheetsHome() })),
+    ...asks.filter(r => ago(r.requested_at, 7)).map(r => ({ kind: 'move', title: 'Bin request still waiting', words: `Asked ${storeDate(r.requested_at)}`, open: () => openRequest(r.id) }))];
+  return { bins, odd: all.filter(o => !said(o)), right: all.filter(said).map(o => ({ ...o, by: said(o) })), allowed, undone };
+}
+async function checkData(y = 0) {
+  section = 'reports';
+  const at = start('Check the data', '<div id="problem"></div><div id="checks"><p class="muted">Checking…</p></div>');
+  setBack(reportsHome);
+  let d;
+  try { d = await loadOdd(); }
+  catch (e) { if (at === screenNo || e.signedOut) { $('#checks').innerHTML = button('again', 'Try again'); $('#again').onclick = () => checkData(); showProblem(e); } return; }
+  if (at !== screenNo) return;
+  const name = o => `<b>${esc(o.b.bin_no)}</b> ${esc(o.b.subcategory || 'Empty bin')}<small>${esc(o.words)}</small>`, SHORT = 8;
+  const key = o => `${o.code} ${o.b.bin_no}`, find = k => [...d.odd, ...d.right].find(o => key(o) === k);
+  const group = ([code, title, hint]) => {
+    const rows = d.odd.filter(o => o.code === code);
+    return !rows.length ? '' : `<h2>${esc(title)} <small>${plural(rows.length, 'bin')}</small></h2><p class="muted">${esc(hint)}</p><ul class="list" id="g-${code}">${rows.map((o, i) =>
+      `<li${i >= SHORT ? ' hidden' : ''}><span>${name(o)}</span>${lists.setup >= 16 && me.role === 'owner' && d.allowed(o) ? `<button data-right="${key(o)}">It's right</button>` : ''}<button class="yes" data-fixit="${key(o)}">Fix</button></li>`).join('')}</ul>${
+      rows.length > SHORT ? `<button type="button" class="plain" data-all="${code}">Show all ${rows.length}</button>` : ''}`;
+  };
+  const part = (title, codes, more = '') => { const html = CHECKS.filter(c => codes.includes(c[0])).map(group).join('') + more; return html && `<p class="hello part">${title}</p>${html}`; };
+  const todo = d.undone.length ? `<h2>Not finished</h2><ul class="list">${d.undone.map((u, i) => `<li>${icon(u.kind)}<span><b>${esc(u.title)}</b><small>${esc(u.words)}</small></span><button data-undone="${i}">Open</button></li>`).join('')}</ul>` : '';
+  const n = d.odd.length + d.undone.length;
+  $('#checks').innerHTML = `<p class="note ${n ? 'warn' : 'good'}">${n ? `${n} to check, out of ${plural(d.bins.length, 'bin')}. Nothing is changed until you fix it.` : `All ${plural(d.bins.length, 'bin')} look right.`}</p>
+    ${part('Probably mistakes', MISTAKES)}${part('Worth a look', CHECKS.map(c => c[0]).filter(c => !MISTAKES.includes(c)), todo)}
+    ${d.right.length ? `<h2>Looked at, and right <small>${plural(d.right.length, 'bin')}</small></h2><p class="muted">Checked again as soon as the bin changes.</p><ul class="list">${d.right.map(o => `<li><span>${name(o)}<small>${esc(o.by.initials || '')} ${storeDate(o.by.said_at)}</small></span>${me.role === 'owner' ? `<button data-undo="${key(o)}">Undo</button>` : ''}</li>`).join('')}</ul>` : ''}
+    <h2>Look for yourself</h2><p class="muted">A spreadsheet of every bin, to sort and filter. Changes in it don't come back to the app.</p>${button('sheet', 'Get the spreadsheet')}`;
+  const again = () => checkData(scrollY);
+  document.querySelectorAll('[data-fixit]').forEach(x => { x.onclick = () => { const o = find(x.dataset.fixit), was = scrollY; editBin(o.b.bin_no, { back: () => checkData(was) }); }; });
+  const say = (attr, right) => document.querySelectorAll(`[${attr}]`).forEach(x => { x.onclick = ev => busy(ev.currentTarget, async () => {
+    const o = find(x.getAttribute(attr));
+    await api.run('say_right', { p_bin_no: o.b.bin_no, p_check: o.code, p_seen: o.b.updated_at, p_right: right });
+    if (at === screenNo) { toast(right ? `Bin ${o.b.bin_no} is right` : `Bin ${o.b.bin_no} is back on the list`); again(); }
+  }); });
+  say('data-right', true); say('data-undo', false);
+  document.querySelectorAll('[data-all]').forEach(x => { x.onclick = () => { $(`#g-${x.dataset.all}`).querySelectorAll('li').forEach(l => { l.hidden = false; }); x.remove(); }; });
+  document.querySelectorAll('[data-undone]').forEach(x => { x.onclick = () => d.undone[x.dataset.undone].open(); });
+  $('#sheet').onclick = () => binSpreadsheet(d.bins);
+  scrollTo(0, y);
+}
+// Text a spreadsheet can't mistake for a formula, or for more than one column
+const cell = v => { const t = v == null ? '' : String(v); return `"${(/^[=+\-@\t\r]/.test(t) ? `'${t}` : t).replace(/"/g, '""')}"`; };
+const binRows = bins => [['Bin', 'Status', 'Subcategory', 'Season', 'Label color', 'Location', 'Packed', 'Days', 'First Out', 'Special labels', 'Notes', 'Last moved'],
+  ...bins.map(b => [b.bin_no, { Active: 'Full', Empty: 'Empty', Disposed: 'Thrown out' }[b.status], b.subcategory, b.season, b.label_color, b.location, b.packed_on?.slice(0, 10), b.days_old, b.first_out ? 'Yes' : '', b.labels?.join('; '), b.notes, b.last_moved_on?.slice(0, 10)])]
+  .map(r => r.map(cell).join(',')).join('\r\n');
+async function binSpreadsheet(bins) {
+  const file = new File(['\ufeff', binRows(bins)], `Bins ${today()}.csv`, { type: 'text/csv' });
+  if (isApple() && navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file] }); } catch (e) { if (e.name !== 'AbortError') showProblem(new Error('The spreadsheet did not open. Please try again.')); }
+    return;
+  }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 }
 
 // ---------------------------------------------------------------- account and staff
