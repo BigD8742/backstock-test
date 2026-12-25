@@ -222,3 +222,4 @@ td:has(.inrow), td:has(.inrow) ~ td { vertical-align: middle; }
 #toast { position: fixed; left: 14px; right: 14px; bottom: calc(86px + env(safe-area-inset-bottom)); z-index: 5; max-width: 512px; margin: 0 auto; background: var(--ink); color: #fff; font-weight: 700; border-radius: 16px; padding: 16px; text-align: center; opacity: 0; transform: translateY(20px); transition: .2s; pointer-events: none; }
 #toast.show { opacity: 1; transform: none; }
 @media (prefers-reduced-motion: reduce) { #toast { transition: none; } .tiles button:active { transform: none; } }
+#last #no { margin-bottom: 22px; }

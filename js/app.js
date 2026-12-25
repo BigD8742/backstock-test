@@ -1,5 +1,5 @@
-import { supabaseApi } from './api.js?v=42';   // raise v here, on the next line and in index.html with every update
-import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=42';
+import { supabaseApi } from './api.js?v=43';   // raise v here, on the next line and in index.html with every update
+import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=43';
 
 const cfg = window.BSM_CONFIG;
 const $ = (s, el = document) => el.querySelector(s);
@@ -1893,13 +1893,14 @@ function wireStackLink() {
 function emptyStack(no, note = '') {
   const KEEP = `bsm-stack-${cfg.env}-${me.id}`, kept = stored(KEEP), typed = new Set(kept?.on === today() ? kept.bins : []);
   let known = null;   // every bin in the app, by number
+  const sure = new Set();   // shown as full, but the person said it is empty
   const at = start('Empty stack', `${note}<p class="muted">For empty bins in the Back Room, ready to be used again. Type each number, look the list over, then save.</p>
-    ${binField}<div id="last" role="status"></div><div id="problem"></div><div id="rows"></div>
-    <p class="muted" id="nextno"></p><button class="go" id="save" disabled>Save</button>${button('clear', 'Clear this list')}`);
+    ${binField}<div id="last" role="status"></div><div id="problem"></div><button class="go" id="save" disabled>Save</button><div id="rows"></div>
+    <p class="muted" id="nextno"></p>${button('clear', 'Clear this list')}`);
   const input = $('#bin');
   const kindOf = n => { const b = known.get(n); return !b || b.status === 'Disposed' ? 'new' : b.status === 'Active' ? 'full' : b.location_code !== 'BR' ? 'away' : 'fine'; };
   const sorted = () => { const g = { full: [], new: [], away: [], fine: [] }; [...typed].reverse().forEach(n => g[kindOf(n)].push(n)); return g; };
-  const row = (n, words) => `<li><span><b>${n}</b> ${words}</span><button class="x" data-drop="${n}" aria-label="Take bin ${n} off the list">✕</button></li>`;
+  const row = (n, words, more = '') => `<li><span><b>${n}</b> ${words}</span>${more}<button class="x" data-drop="${n}" aria-label="Take bin ${n} off the list">✕</button></li>`;
   const group = (title, hint, rows) => rows.length ? `<h2>${title} <small>${plural(rows.length, 'bin')}</small></h2><p class="muted">${hint}</p><ul class="list">${rows.join('')}</ul>` : '';
   const draw = () => {
     store(KEEP, typed.size ? { on: today(), bins: [...typed] } : null);
@@ -1909,16 +1910,27 @@ function emptyStack(no, note = '') {
     const g = sorted(), changes = g.full.length + g.new.length + g.away.length;
     const out = [...known.values()].filter(b => b.status === 'Disposed' && !typed.has(b.bin_no)).map(b => b.bin_no);
     $('#nextno').innerHTML = nextNumber([...known.keys(), ...typed], out);
-    $('#rows').innerHTML = group('Shown as full', 'Saving marks them empty. Check that each number is right.', g.full.map(n => { const b = known.get(n);
-        return row(n, `${esc(b.subcategory)}<small>packed ${showDate(b.packed_on)} · ${esc(b.location || 'no location')}</small>`); }))
+    $('#rows').innerHTML = group('Shown as full', 'Saving marks them empty. If one has items in it, tap <b>Not empty</b>.', g.full.map(n => { const b = known.get(n);
+        return row(n, `${esc(b.subcategory)}<small>packed ${showDate(b.packed_on)} · ${esc(b.location || 'no location')}</small>`, `<button data-keep="${n}">Not empty</button>`); }))
       + group('New to the app', 'Saving adds them as empty bins. Check that each number is right.', g.new.map(n => row(n, known.get(n) ? 'Empty bin<small>The app says it was thrown out.</small>' : 'Empty bin')))
       + group('Shown somewhere else', 'Already empty. Saving puts them in the Back Room.', g.away.map(n => row(n, `Empty bin<small>now in ${esc(known.get(n).location || 'no location')}</small>`)))
       + (g.fine.length ? `<h2>Already right <small>${plural(g.fine.length, 'bin')}</small></h2><p class="muted">${g.fine.join(', ')}</p>` : '');
     document.querySelectorAll('[data-drop]').forEach(x => { x.onclick = () => { typed.delete(x.dataset.drop); $('#last').innerHTML = ''; draw(); }; });
+    document.querySelectorAll('[data-keep]').forEach(x => { x.onclick = () => keepFull(x.dataset.keep); });
     if (s.textContent !== 'Saving…') { s.disabled = !typed.size; s.textContent = !typed.size ? 'Save' : changes ? `Save ${plural(changes, 'change')}` : 'Done, nothing to change'; }
   };
+  // It has items in it after all: off this list, and on to its details, where it can be fixed or moved. Back returns here.
+  const keepFull = n => { typed.delete(n); sure.delete(n); draw(); toast(`Bin ${n} taken off this list`); editBin(n, { back: () => emptyStack() }); };
   const SAYS = { full: 'the app shows it as full', new: 'new to the app', away: 'already empty', fine: 'already empty' };
-  const say = (n, words) => { $('#last').innerHTML = `<p class="note ${words || (known && ['full', 'new'].includes(kindOf(n))) ? 'warn' : 'good'}">Bin ${n}: ${words || (known ? SAYS[kindOf(n)] : 'on the list')}</p>`; };
+  const say = (n, words) => {
+    if (!words && known && kindOf(n) === 'full') {   // the one case that needs an answer
+      const b = known.get(n);
+      $('#last').innerHTML = `<p class="note warn">The app shows bin ${n} as full: ${esc(b.subcategory)}, packed ${showDate(b.packed_on)}, in ${esc(b.location || 'no location')}. Check the number. Is it empty?</p>${
+        button('yes', 'Yes, it is empty')}${button('no', 'No, it has items in it')}`;
+      $('#yes').onclick = () => { sure.add(n); $('#last').innerHTML = `<p class="note good">Bin ${n} will be marked empty when you save.</p>`; input.focus(); };
+      $('#no').onclick = () => keepFull(n);
+      return;
+    } $('#last').innerHTML = `<p class="note ${words || (known && ['full', 'new'].includes(kindOf(n))) ? 'warn' : 'good'}">Bin ${n}: ${words || (known ? SAYS[kindOf(n)] : 'on the list')}</p>`; };
   const add = n => { if (typed.has(n)) return say(n, 'you already typed this one'); typed.add(n); draw(); say(n); };
   const load = async () => {
     $('#problem').innerHTML = '';
@@ -1938,12 +1950,14 @@ function emptyStack(no, note = '') {
   $('#clear').onclick = () => { if (confirm('Clear this list? Nothing is saved.')) { typed.clear(); $('#last').innerHTML = ''; draw(); } };
   $('#save').onclick = ev => busy(ev.currentTarget, async () => {
     const g = sorted(), changes = [...g.full, ...g.new, ...g.away];
+    const ask = g.full.filter(n => !sure.has(n));
+    if (ask.length && !confirm(`The app shows ${ask.length === 1 ? 'this bin' : 'these bins'} as full: ${ask.join(', ')}. Mark ${ask.length === 1 ? 'it' : 'them'} empty?`)) return;
     const a = changes.length ? await api.run('empty_stack', { p_location: 'BR', p_bins: changes.map(n => ({ bin: n, packed_on: known.get(n)?.status === 'Active' ? known.get(n).packed_on : null })) })
       : { emptied: [], added: [], moved: [], changed: [] };
     store(KEEP, a.changed.length ? { on: today(), bins: a.changed } : null);
     if (at !== screenNo) return toast('Empty stack saved');
     const did = [[a.emptied, 'marked empty'], [a.added, 'added as empty'], [a.moved, 'put in the Back Room']].filter(x => x[0].length).map(([l, t]) => `${l.length} ${t}`);
-    emptyStack(null, `<p class="note good" role="status">${did.length ? `Saved: ${did.join(', ')}.` : 'Nothing needed changing.'}${g.fine.length ? ` ${g.fine.length} already right.` : ''}</p>${
+    emptyStack(null, `<p class="note good" role="status">${did.length ? `Saved: ${did.join(', ')}.` : changes.length ? (a.changed.length ? 'Looked at the list.' : 'Saved. The app already had these changes.') : 'Nothing needed changing.'}${g.fine.length ? ` ${g.fine.length} already right.` : ''}</p>${
       a.changed.length ? `<p class="note warn">Someone just filled ${a.changed.length === 1 ? 'this bin' : 'these bins'}, so nothing was changed there: ${a.changed.join(', ')}. Look again and take off any that are full.</p>` : ''}`);
   });
   if (no) { typed.add(no); }
@@ -1995,8 +2009,8 @@ function editBin(no, from) {
       <div class="field"><label for="place">Where?</label><select id="place"><option value="">Everywhere</option>${binPlaces().map(l =>
         `<option value="${esc(l.code)}"${l.code === findPlace ? ' selected' : ''}>${esc(l.name)}</option>`).join('')}</select></div><div id="found"></div></div>`);
   setBin(no);
-  wireFind(at, from);
-  if (no && from) setBack(() => editBin(undefined, from));
+  wireFind(at, from?.back ? null : from);
+  if (no && from) setBack(from.back || (() => editBin(undefined, from)));
   watchBin((b, n) => {
     const rest = $('#rest');
     if (!b) { rest.innerHTML = `<p class="note warn">Bin ${n} is not in the app yet.</p>${button('toNew', `Add bin ${n}`)}`; $('#toNew').onclick = () => newBin(n); return; }
