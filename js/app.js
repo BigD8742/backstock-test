@@ -1,5 +1,5 @@
-import { supabaseApi } from './api.js?v=40';   // raise v here, on the next line and in index.html with every update
-import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=40';
+import { supabaseApi } from './api.js?v=41';   // raise v here, on the next line and in index.html with every update
+import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=41';
 
 const cfg = window.BSM_CONFIG;
 const $ = (s, el = document) => el.querySelector(s);
@@ -397,8 +397,8 @@ const button = (id, text, cls = 'plain') => `<button type="button" class="${cls}
 
 // ---------------------------------------------------------------- new bin
 function newBin(no) {
-  start('New bin', `${binField}<div id="rest"></div>`);
-  setBin(no);
+  start('New bin', `${binField}<div id="rest"></div>${stackLink()}`);
+  setBin(no); wireStackLink();
   watchBin((b, n) => {
     const rest = $('#rest');
     if (b?.status === 'Active') {
@@ -414,6 +414,7 @@ function newBin(no) {
       return;
     }
     fillForm(n, b ? `${shownAs(b)} Enter what is in it now.` : 'This number is new to the app.', 'fill_bin');
+    if (!b && canStack()) { rest.insertAdjacentHTML('afterbegin', button('bare', 'It is empty, nothing in it yet')); $('#bare').onclick = () => emptyStack(n); }
   });
 }
 // From setup file 0011 on, the label wins: a bin marked thrown out can be used again, and an older label date is accepted.
@@ -1845,12 +1846,13 @@ function runDone(did, answer) {
 
 // ---------------------------------------------------------------- empty bin
 function emptyBin(no, note = '') {
-  start('Empty bin', `${note}${binField}<div id="rest"></div>`);
-  setBin(no);
+  start('Empty bin', `${note}${binField}<div id="rest"></div>${stackLink()}`);
+  setBin(no); wireStackLink();
   watchBin((b, n) => {
     const rest = $('#rest');
     if (!b) {
-      rest.innerHTML = `<p class="note warn">Bin ${n} is not in the app yet. Check the number.</p>${button('addNew', `Number is right, add bin ${n}`)}`;
+      rest.innerHTML = `<p class="note warn">Bin ${n} is not in the app yet. Check the number.</p>${canStack() ? button('bare', 'It is empty now, just add it') : ''}${button('addNew', canStack() ? 'Record what was in it first' : `Number is right, add bin ${n}`)}`;
+      if ($('#bare')) $('#bare').onclick = () => emptyStack(n);
       $('#addNew').onclick = () => fillForm(n, 'Copy what was written on the bin. After saving, you can mark it empty.', 'fill_bin', true, () => emptyBin(n));
       return;
     }
@@ -1867,6 +1869,81 @@ function emptyBin(no, note = '') {
       toast(`Bin ${n} marked ${status === 'Empty' ? 'empty' : 'thrown out'}`); emptyBin(null, lateNote('Saved', used ? [[n, used]] : []));
     });
   });
+}
+
+// ---------------------------------------------------------------- empty stack
+// The empty bins stacked in the Back Room: type every number, look the list over, save once (setup file 0013).
+// Finds bins that were emptied and never logged, and adds empty bins the app has never seen.
+// The numbers are kept on the phone for the rest of the day, like the Move bins list.
+const canStack = () => lists.setup >= 13;
+const stackLink = () => canStack() ? `<div id="stacklink">${button('toStack', 'Enter a stack of empty bins')}</div>` : '';
+function wireStackLink() {
+  if (!canStack()) return;
+  const show = () => { $('#stacklink').hidden = $('#bin').value.length === 3; };
+  $('#bin').addEventListener('input', show); show();
+  $('#toStack').onclick = () => emptyStack();
+}
+function emptyStack(no, note = '') {
+  const KEEP = `bsm-stack-${cfg.env}-${me.id}`, kept = stored(KEEP), typed = new Set(kept?.on === today() ? kept.bins : []);
+  let known = null;   // every bin in the app, by number
+  const at = start('Empty stack', `${note}<p class="muted">For empty bins in the Back Room, ready to be used again. Type each number, look the list over, then save.</p>
+    ${binField}<div id="last" role="status"></div><div id="problem"></div><div id="rows"></div>
+    <p class="muted" id="nextno"></p><button class="go" id="save" disabled>Save</button>${button('clear', 'Clear this list')}`);
+  const input = $('#bin');
+  const kindOf = n => { const b = known.get(n); return !b || b.status === 'Disposed' ? 'new' : b.status === 'Active' ? 'full' : b.location_code !== 'BR' ? 'away' : 'fine'; };
+  const sorted = () => { const g = { full: [], new: [], away: [], fine: [] }; [...typed].reverse().forEach(n => g[kindOf(n)].push(n)); return g; };
+  const row = (n, words) => `<li><span><b>${n}</b> ${words}</span><button class="x" data-drop="${n}" aria-label="Take bin ${n} off the list">✕</button></li>`;
+  const group = (title, hint, rows) => rows.length ? `<h2>${title} <small>${plural(rows.length, 'bin')}</small></h2><p class="muted">${hint}</p><ul class="list">${rows.join('')}</ul>` : '';
+  const draw = () => {
+    store(KEEP, typed.size ? { on: today(), bins: [...typed] } : null);
+    $('#clear').hidden = !typed.size;
+    const s = $('#save');
+    if (!known) { $('#rows').innerHTML = typed.size ? `<p class="muted">${plural(typed.size, 'bin')} typed: ${[...typed].join(', ')}</p>` : ''; s.disabled = true; return; }
+    const g = sorted(), changes = g.full.length + g.new.length + g.away.length;
+    // for newly bought bins; thrown-out bins count too, so their numbers aren't given out again
+    const top = Math.max(0, ...[...known.keys(), ...typed].map(Number));
+    $('#nextno').innerHTML = !top ? '' : `Bought new bins? The highest number so far is <b>${top}</b>${top < 999 ? `, so the next new bin is <b>${String(top + 1).padStart(3, '0')}</b>` : ''}.`;
+    $('#rows').innerHTML = group('Shown as full', 'Saving marks them empty. Check that each number is right.', g.full.map(n => { const b = known.get(n);
+        return row(n, `${esc(b.subcategory)}<small>packed ${showDate(b.packed_on)} · ${esc(b.location || 'no location')}</small>`); }))
+      + group('New to the app', 'Saving adds them as empty bins. Check that each number is right.', g.new.map(n => row(n, known.get(n) ? 'Empty bin<small>The app says it was thrown out.</small>' : 'Empty bin')))
+      + group('Shown somewhere else', 'Already empty. Saving puts them in the Back Room.', g.away.map(n => row(n, `Empty bin<small>now in ${esc(known.get(n).location || 'no location')}</small>`)))
+      + (g.fine.length ? `<h2>Already right <small>${plural(g.fine.length, 'bin')}</small></h2><p class="muted">${g.fine.join(', ')}</p>` : '');
+    document.querySelectorAll('[data-drop]').forEach(x => { x.onclick = () => { typed.delete(x.dataset.drop); $('#last').innerHTML = ''; draw(); }; });
+    if (s.textContent !== 'Saving…') { s.disabled = !typed.size; s.textContent = !typed.size ? 'Save' : changes ? `Save ${plural(changes, 'change')}` : 'Done, nothing to change'; }
+  };
+  const SAYS = { full: 'the app shows it as full', new: 'new to the app', away: 'already empty', fine: 'already empty' };
+  const say = (n, words) => { $('#last').innerHTML = `<p class="note ${words || (known && ['full', 'new'].includes(kindOf(n))) ? 'warn' : 'good'}">Bin ${n}: ${words || (known ? SAYS[kindOf(n)] : 'on the list')}</p>`; };
+  const add = n => { if (typed.has(n)) return say(n, 'you already typed this one'); typed.add(n); draw(); say(n); };
+  const load = async () => {
+    $('#problem').innerHTML = '';
+    try {
+      const all = await api.read('bins_now', 'order=bin_no');
+      if (at !== screenNo) return;
+      known = new Map(all.map(b => [b.bin_no, b])); draw();
+    } catch (e) {
+      if (at !== screenNo && !e.signedOut) return;
+      showProblem(e); if (at === screenNo && $('#problem')) { $('#problem').insertAdjacentHTML('beforeend', button('again', 'Try again')); $('#again').onclick = load; }
+    }
+  };
+  input.oninput = () => {
+    input.value = input.value.replace(/\D/g, '');
+    if (input.value.length === 3) { const n = input.value; input.value = ''; add(n); }
+  };
+  $('#clear').onclick = () => { if (confirm('Clear this list? Nothing is saved.')) { typed.clear(); $('#last').innerHTML = ''; draw(); } };
+  $('#save').onclick = ev => busy(ev.currentTarget, async () => {
+    const g = sorted(), changes = [...g.full, ...g.new, ...g.away];
+    const a = changes.length ? await api.run('empty_stack', { p_location: 'BR', p_bins: changes.map(n => ({ bin: n, packed_on: known.get(n)?.status === 'Active' ? known.get(n).packed_on : null })) })
+      : { emptied: [], added: [], moved: [], changed: [] };
+    store(KEEP, a.changed.length ? { on: today(), bins: a.changed } : null);
+    if (at !== screenNo) return toast('Empty stack saved');
+    const did = [[a.emptied, 'marked empty'], [a.added, 'added as empty'], [a.moved, 'put in the Back Room']].filter(x => x[0].length).map(([l, t]) => `${l.length} ${t}`);
+    emptyStack(null, `<p class="note good" role="status">${did.length ? `Saved: ${did.join(', ')}.` : 'Nothing needed changing.'}${g.fine.length ? ` ${g.fine.length} already right.` : ''}</p>${
+      a.changed.length ? `<p class="note warn">Someone just filled ${a.changed.length === 1 ? 'this bin' : 'these bins'}, so nothing was changed there: ${a.changed.join(', ')}. Look again and take off any that are full.</p>` : ''}`);
+  });
+  if (no) { typed.add(no); }
+  draw(); if (no) say(no, 'on the list');
+  load().then(() => { if (no && at === screenNo && known && typed.has(no)) say(no); });
+  input.focus();
 }
 
 // ---------------------------------------------------------------- look up / edit
@@ -2051,7 +2128,10 @@ function counting(c) {
     const count = (id, text, cls) => { $(id).textContent = text; $(id).className = cls; $(id).onclick = ev => busy(ev.currentTarget, async () => {
       await api.run('count_bin', { p_session: c.id, p_bin_no: n, p_move_here: away }); await next(n); }); };
     if (!b || b.status === 'Disposed') {
-      rest.innerHTML = `<p class="note warn">${b ? `The app says bin ${n} was thrown out.` : `Bin ${n} is not in the app yet.`} Check the number.</p>${button('differs', `Number is right, add bin ${n}`)}`;
+      rest.innerHTML = `<p class="note warn">${b ? `The app says bin ${n} was thrown out.` : `Bin ${n} is not in the app yet.`} Check the number.</p>${button('differs', canStack() ? 'It has items in it' : `Number is right, add bin ${n}`)}${canStack() ? button('bare', 'It is empty') : ''}<div id="problem"></div>`;
+      if ($('#bare')) $('#bare').onclick = ev => busy(ev.currentTarget, async () => {
+        await api.run('empty_stack', { p_bins: [{ bin: n, packed_on: null }], p_location: c.location_code });
+        await api.run('count_bin', { p_session: c.id, p_bin_no: n }); await next(n); });
       $('#differs').onclick = () => form(n, {}, LABEL);
       return;
     }
