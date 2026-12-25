@@ -1,5 +1,5 @@
-import { supabaseApi } from './api.js?v=32';   // raise v here, on the next line and in index.html with every update
-import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=32';
+import { supabaseApi } from './api.js?v=33';   // raise v here, on the next line and in index.html with every update
+import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=33';
 
 const cfg = window.BSM_CONFIG;
 const $ = (s, el = document) => el.querySelector(s);
@@ -1418,7 +1418,7 @@ function editBin(no, from) {
   const at = start('Look up / Edit', `${binField}<div id="rest"></div>
     <div id="find"><div class="field"><label for="kind">Or find bins by season or subcategory</label><select id="kind"><option value="">Choose…</option>${kindOptions(from?.kind)}</select></div>
       ${lists.labels?.length ? radios('find', 'Or by special label', lists.labels.map(l => ({ value: l.name, text: l.name })), from?.label) : ''}
-      <div class="field"><label for="place">Where?</label><select id="place"><option value="">Everywhere</option>${lists.locations.filter(l => l.active || l.code === findPlace).map(l =>
+      <div class="field"><label for="place">Where?</label><select id="place"><option value="">Everywhere</option>${lists.locations.filter(l => l.active && l.code !== 'FL').map(l =>
         `<option value="${esc(l.code)}"${l.code === findPlace ? ' selected' : ''}>${esc(l.name)}</option>`).join('')}</select></div><div id="found"></div></div>`);
   setBin(no);
   wireFind(at, from);
