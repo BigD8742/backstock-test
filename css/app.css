@@ -41,7 +41,7 @@ h2 { font: 700 20px/1.25 var(--serif); margin: 28px 0 10px; }
 .rows { display: grid; gap: 12px; }
 .rows button { display: flex; align-items: center; gap: 14px; width: 100%; padding: 14px; text-align: left; border: 1px solid var(--line); border-radius: 18px; background: var(--card); color: var(--ink); font: inherit; box-shadow: var(--shadow); }
 .rows b { font-size: 18px; } .rows small { display: block; color: var(--muted); font-size: 14px; line-height: 1.3; }
-.ic.onhand { background: var(--teal); } .ic.summary { background: var(--gold); }
+.ic.onhand, .ic.numbers { background: var(--teal); } .ic.summary { background: var(--gold); }
 
 /* Count: every location has its own color */
 .BR { --spot: var(--teal); } .O1 { --spot: var(--gold); } .O2 { --spot: var(--coral); } .O3 { --spot: #74496b; } .FL { --spot: #3b628a; }

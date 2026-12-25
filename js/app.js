@@ -1,5 +1,5 @@
-import { supabaseApi } from './api.js?v=41';   // raise v here, on the next line and in index.html with every update
-import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=41';
+import { supabaseApi } from './api.js?v=42';   // raise v here, on the next line and in index.html with every update
+import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=42';
 
 const cfg = window.BSM_CONFIG;
 const $ = (s, el = document) => el.querySelector(s);
@@ -24,6 +24,7 @@ const ICONS = {
   home: '<path d="M4 15L16 5l12 10M7 13v14h18V13M13 27v-8h6v8"/>',
   onhand: '<path d="M5 9l11-5 11 5v14l-11 5-11-5zM5 9l11 5 11-5M16 14v14"/>',
   summary: '<path d="M5 27h22M9 27V17M16 27V6M23 27V12"/>',
+  numbers: '<path d="M12 5l-3 22M23 5l-3 22M5 12h23M4 20h23"/>',
   checklist: '<path d="M5 8l2.500 2.500L12 6M5 20l2.500 2.500L12 18M17 9h10M17 21h10"/>',
   // one picture per location
   BR: '<path d="M5 4v24M27 4v24M5 14h22M5 25h22"/><path d="M9 8h6v6H9zM18 19h6v6h-6z"/>',
@@ -1876,6 +1877,12 @@ function emptyBin(no, note = '') {
 // Finds bins that were emptied and never logged, and adds empty bins the app has never seen.
 // The numbers are kept on the phone for the rest of the day, like the Move bins list.
 const canStack = () => lists.setup >= 13;
+// For newly bought bins: the number after the highest one, or that of a bin that was thrown out (its history stays with the number)
+const nextNumber = (all, out) => {
+  const top = Math.max(0, ...all.map(Number));
+  return !top ? '' : `Bought new bins? ${top < 999 ? `The next number is <b>${String(top + 1).padStart(3, '0')}</b> (highest so far: ${top}).` : 'The numbers go up to 999, and that one is taken.'}${
+    out.length ? ` You can also reuse the number of a bin that was thrown out: <b>${out.join(', ')}</b>.` : ''}`;
+};
 const stackLink = () => canStack() ? `<div id="stacklink">${button('toStack', 'Enter a stack of empty bins')}</div>` : '';
 function wireStackLink() {
   if (!canStack()) return;
@@ -1900,9 +1907,8 @@ function emptyStack(no, note = '') {
     const s = $('#save');
     if (!known) { $('#rows').innerHTML = typed.size ? `<p class="muted">${plural(typed.size, 'bin')} typed: ${[...typed].join(', ')}</p>` : ''; s.disabled = true; return; }
     const g = sorted(), changes = g.full.length + g.new.length + g.away.length;
-    // for newly bought bins; thrown-out bins count too, so their numbers aren't given out again
-    const top = Math.max(0, ...[...known.keys(), ...typed].map(Number));
-    $('#nextno').innerHTML = !top ? '' : `Bought new bins? The highest number so far is <b>${top}</b>${top < 999 ? `, so the next new bin is <b>${String(top + 1).padStart(3, '0')}</b>` : ''}.`;
+    const out = [...known.values()].filter(b => b.status === 'Disposed' && !typed.has(b.bin_no)).map(b => b.bin_no);
+    $('#nextno').innerHTML = nextNumber([...known.keys(), ...typed], out);
     $('#rows').innerHTML = group('Shown as full', 'Saving marks them empty. Check that each number is right.', g.full.map(n => { const b = known.get(n);
         return row(n, `${esc(b.subcategory)}<small>packed ${showDate(b.packed_on)} · ${esc(b.location || 'no location')}</small>`); }))
       + group('New to the app', 'Saving adds them as empty bins. Check that each number is right.', g.new.map(n => row(n, known.get(n) ? 'Empty bin<small>The app says it was thrown out.</small>' : 'Empty bin')))
@@ -2213,7 +2219,8 @@ async function countResult(c, back = countHome) {
 const REPORTS = {
   onhand: ['What we have', 'Every full bin by location and subcategory, oldest first'],
   summary: ['Bins by subcategory', 'How many of each, by location and in total. Most bins first'],
-  checklist: ['Bin checklist', 'Every bin in number order, with a box to tick'],
+  checklist: ['Bin checklist', 'Full and empty bins at each location, with a box to tick'],
+  numbers: ['All bin numbers', 'Full, empty and thrown out, in one list, and the next number to use'],
 };
 function reportsHome() {
   section = 'reports';
@@ -2228,11 +2235,11 @@ const what = b => `${b.first_out ? '⭐ ' : ''}${esc(b.subcategory)}${b.labels?.
 // sub: show only this subcategory's bins (opened from Bins by subcategory)
 async function report(kind, sub = null) {
   const title = sub ? sub.name : REPORTS[kind][0];
-  const at = start(sub ? 'Oldest first' : title, `<div class="noprint">${kind === 'summary' || sub ? '' : `<div class="field"><label for="where">Location</label><select id="where"><option value="">All locations</option>${
+  const at = start(sub ? 'Oldest first' : title, `<div class="noprint">${['summary', 'numbers'].includes(kind) || sub ? '' : `<div class="field"><label for="where">Location</label><select id="where"><option value="">All locations</option>${
     binPlaces().map(l => `<option value="${l.code}">${esc(l.name)}</option>`).join('')}</select></div>`}<button class="go" id="print" disabled>Print</button></div><div id="paper"><p class="muted">Loading…</p></div>`);
   setBack(sub ? () => report('summary') : reportsHome);
   let bins;
-  try { bins = await api.read('bins_now', 'status=neq.Disposed&order=bin_no'); }
+  try { bins = await api.read('bins_now', `${kind === 'numbers' ? '' : 'status=neq.Disposed&'}order=bin_no`); }
   catch (e) { if (at === screenNo || e.signedOut) showProblem(e, $('#paper')); return; }
   if (at !== screenNo) return;
   const full = bins.filter(b => b.status === 'Active' && (!sub || b.subcategory_id === sub.id));
@@ -2249,6 +2256,11 @@ async function report(kind, sub = null) {
         table(['Bin', 'Where', 'Packed', 'Days'], list.map(b => [`<b>${b.first_out ? '⭐ ' : ''}${esc(b.bin_no)}</b>`,
           `${place(b)}${b.labels?.length ? `<small>${b.labels.map(esc).join(', ')}</small>` : ''}`, showDate(b.packed_on), b.days_old])),
         list.some(b => b.first_out) ? '<p class="muted">⭐ = marked First Out</p>' : '');
+    } else if (kind === 'numbers') {
+      const of = s => bins.filter(b => b.status === s);
+      if (bins.length) parts.push(`<p>Full: <b>${of('Active').length}</b> · Empty: <b>${of('Empty').length}</b> · Thrown out: <b>${of('Disposed').length}</b></p><p>${nextNumber(bins.map(b => b.bin_no), of('Disposed').map(b => b.bin_no))}</p>`,
+        table(['Bin', 'Now', 'Where'], [...bins].sort((a, b) => a.bin_no - b.bin_no).map(b => [`<b>${esc(b.bin_no)}</b>`,
+          b.status === 'Active' ? what(b) : b.status === 'Empty' ? 'Empty' : 'Thrown out', b.status === 'Disposed' ? '' : esc(b.location || 'No location')])));
     } else if (kind === 'summary') {
       const used = places.filter(l => here(l, full).length);
       const line = (name, of) => {
