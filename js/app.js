@@ -1,5 +1,5 @@
-import { supabaseApi } from './api.js?v=38';   // raise v here, on the next line and in index.html with every update
-import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=38';
+import { supabaseApi } from './api.js?v=39';   // raise v here, on the next line and in index.html with every update
+import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=39';
 
 const cfg = window.BSM_CONFIG;
 const $ = (s, el = document) => el.querySelector(s);
@@ -413,7 +413,7 @@ function newBin(no) {
       if (canReturn()) $('#back2use').onclick = () => fillForm(n, 'Copy what is written on the bin.', 'fill_bin', true);
       return;
     }
-    fillForm(n, b ? 'This bin is empty and ready to fill.' : 'This number is new to the app.', 'fill_bin');
+    fillForm(n, b ? `${shownAs(b)} Enter what is in it now.` : 'This number is new to the app.', 'fill_bin');
   });
 }
 // From setup file 0011 on, the label wins: a bin marked thrown out can be used again, and an older label date is accepted.
@@ -425,6 +425,9 @@ async function askOlder(n, date) {
   if (last?.happened_on > date && !confirm(`The app has a newer change to bin ${n}, on ${showDate(last.happened_on)}. Is ${showDate(date)} really the date on the label?`))
     throw new Error('Not saved. Check the date.');
 }
+// Said wherever a bin is filled in that the app has as empty or thrown out: it may have been marked that way by mistake
+const shownAs = b => b?.status === 'Empty' ? `The app shows bin ${b.bin_no} as empty.` : b?.status === 'Disposed' ? `The app says bin ${b.bin_no} was thrown out.` : '';
+const shownNote = b => shownAs(b) && `<p class="note warn">${esc(shownAs(b))}</p>`;
 function fillForm(n, intro, action, fromLabel = false, after = newBin) {
   $('#rest').innerHTML = `<p class="muted">${esc(intro)}</p>${detailFields({ location_code: 'BR' })}<div id="problem"></div><button class="go" id="save">Save bin ${n}</button>`;
   wireDetails();
@@ -1103,7 +1106,7 @@ function moveBins(no, note = '') {
     $('#clear').hidden = !list.size;
     const ready = [...list.values()].filter(x => !x.failed).length;
     $('#rows').innerHTML = list.size ? `<ul class="list" style="margin-bottom:14px">${[...list].reverse().map(([n, { bin: b, failed }]) =>
-      `<li><span><b>${n}</b> ${esc(b.subcategory || 'Empty bin')}${b.status === 'Active' ? `<small>${b.first_out ? '⭐ ' : ''}<i class="dot" style="background:${COLORS[b.label_color] || 'none'}"></i>${esc(b.label_color || 'No color')} · packed ${showDate(b.packed_on)}</small>${
+      `<li><span><b>${n}</b> ${esc(b.subcategory || 'Empty bin')}${b.status === 'Empty' ? '<small>The app shows it as empty. Tap Fix if it has items in it.</small>' : ''}${b.status === 'Active' ? `<small>${b.first_out ? '⭐ ' : ''}<i class="dot" style="background:${COLORS[b.label_color] || 'none'}"></i>${esc(b.label_color || 'No color')} · packed ${showDate(b.packed_on)}</small>${
         b.labels?.length ? `<small>${b.labels.map(esc).join(', ')}</small>` : ''}` : ''}<small>${failed ? `<span class="err">${esc(failed)}</span>` : `now in ${esc(b.location || 'no location')}`}</small></span>
         <button data-fix="${n}">Fix</button><button class="x" data-drop="${n}" aria-label="Take bin ${n} off the list">✕</button></li>`).join('')}</ul>` : '';
     document.querySelectorAll('[data-drop]').forEach(b => { b.onclick = () => { list.delete(b.dataset.drop); draw(); }; });
@@ -1119,7 +1122,7 @@ function moveBins(no, note = '') {
     held.append(...main.childNodes);
     fixing = true;
     header(title, true);
-    main.innerHTML = `<div id="rest"><p class="muted">Copy what is written on the bin. ${b ? '' : 'For the location, pick where it was <b>before</b> this move. '}You go back to your move list after saving.</p>
+    main.innerHTML = `<div id="rest">${shownNote(b)}<p class="muted">Copy what is written on the bin. ${b ? '' : 'For the location, pick where it was <b>before</b> this move. '}You go back to your move list after saving.</p>
       ${detailFields(b || {}, !b?.location_code)}<div id="refilled"></div><div id="problem"></div><button class="go" id="save">Save and go back to the list</button></div>`;
     scrollTo(0, 0);
     wireDetails();
@@ -1321,7 +1324,7 @@ async function openRequest(id) {
     const place = picked('from'), show = fits.filter(b => !place || b.location_code === place || ticked.has(b.bin_no)), first = more ? show : show.filter((b, i) => i < 10 || ticked.has(b.bin_no));
     let hint = left;
     $('#fits').innerHTML = show.length ? `<ul class="list">${first.map(b => `<li><label class="check"><input type="checkbox" data-tick="${esc(b.bin_no)}"${ticked.has(b.bin_no) ? ' checked' : ''}><span><b>${esc(b.bin_no)}</b> ${what(b)}<small>${
-      esc(b.location)}${b.status === 'Active' ? ` · packed ${showDate(b.packed_on)}` : ''}</small>${asked(b.bin_no) ? '<em class="ok">Asked for</em>' : !b.added && hint-- > 0 ? '<em class="going">Suggested</em>' : ''}</span></label><button data-fix="${esc(b.bin_no)}">Fix</button></li>`).join('')}</ul>${
+      esc(b.location)}${b.status === 'Active' ? ` · packed ${showDate(b.packed_on)}` : ''}</small>${b.status === 'Empty' ? '<small>The app shows it as empty. Tap Fix if it has items in it.</small>' : ''}${asked(b.bin_no) ? '<em class="ok">Asked for</em>' : !b.added && hint-- > 0 ? '<em class="going">Suggested</em>' : ''}</span></label><button data-fix="${esc(b.bin_no)}">Fix</button></li>`).join('')}</ul>${
       first.length < show.length ? button('more', `Show all ${show.length}`) : ''}<br>` : `<p class="note warn">The app shows no bins like this ${toStore ? 'in storage' : 'at the store'}. You can still type a bin number.</p>`;
     document.querySelectorAll('[data-tick]').forEach(c => { c.onchange = () => { ticked[c.checked ? 'add' : 'delete'](c.dataset.tick); names(); }; });
     document.querySelectorAll('[data-fix]').forEach(f => { f.onclick = () => aside(f.dataset.fix, fits.find(b => b.bin_no === f.dataset.fix)); });
@@ -1341,7 +1344,7 @@ async function openRequest(id) {
     const held = document.createDocumentFragment(), title = $('#top h1').textContent;
     held.append(...main.childNodes);
     header(`${isFull ? 'Fix' : b ? 'Fill' : 'Add'} bin ${n}`, true);
-    main.innerHTML = `<div id="rest"><p class="muted">Copy what is written on the bin. You go back to the request after saving.</p>${detailFields(b || {}, false)}<div id="refilled"></div>
+    main.innerHTML = `<div id="rest">${shownNote(b)}<p class="muted">Copy what is written on the bin. You go back to the request after saving.</p>${detailFields(b || {}, false)}<div id="refilled"></div>
       ${place ? '' : radios('loc', 'Where was it before this move?', binPlaces().filter(l => l.is_storage === toStore).map(l => ({ value: l.code, text: short(l.name) })), toStore ? null : 'BR')}
       <div id="problem"></div><button class="go" id="save">Save and go back to the request</button></div>`;
     scrollTo(0, 0);
@@ -1730,7 +1733,7 @@ function runFix(no, after) {
   const was = runBin(no), full = was?.status === 'Active', old = run.picks[no], b = was ? fixed(no) : {};
   // Already at the end of the trip in the app: the correction puts it back where it really was, and the run then moves it
   const wrong = was?.location_code === run.to, place = !wrong && was?.location_code || run.from;
-  start(`${full ? 'Fix' : 'Add'} bin ${no}`, `<div id="rest">${wrong && full ? `<p class="note warn">The app had this bin in ${esc(was.location)}. Saving the run records that it really arrives now.</p>` : ''}<p class="muted">Copy what is written on the bin. It is saved together with the rest of the run.</p>${detailFields(b, false)}<div id="refilled"></div>
+  start(`${full ? 'Fix' : 'Add'} bin ${no}`, `<div id="rest">${wrong && full ? `<p class="note warn">The app had this bin in ${esc(was.location)}. Saving the run records that it really arrives now.</p>` : was && !full ? shownNote(was) : ''}<p class="muted">Copy what is written on the bin. It is saved together with the rest of the run.</p>${detailFields(b, false)}<div id="refilled"></div>
     ${place ? '' : radios('loc', wrong ? 'Which storage place did it come from?' : 'Where is it now?', stores().map(l => ({ value: l.code, text: l.name.replace('Offsite Storage', 'Offsite') })), old?.fix?.p_location)}
     <div id="problem"></div><button class="go" id="save">Done, back to the list</button></div>`);
   setBack(after);
@@ -1768,7 +1771,7 @@ function runCheck(note = '', y = 0) {
   const draw = () => {
     const picks = Object.keys(run.picks), n = picks.length, open = picks.filter(x => !run.picks[x].ok).length, g = Object.entries(run.gone);
     $('#rows').innerHTML = n ? `<ul class="list checks">${picks.map(no => { const p = run.picks[no], b = fixed(no);
-      return `<li><span>${runWhat(b)}${b.location_code && !fromHere(b) ? `<small>The app had it in ${esc(b.location)}</small>` : toStore && b.location ? `<small>From ${esc(b.location)}</small>` : ''}${p.ok ? `<em class="ok">✓ ${p.fix ? 'Corrected' : 'Matches'}</em>` : ''}${missingTag(b)}</span>${sent ? '' :
+      return `<li><span>${runWhat(b)}${b.location_code && !fromHere(b) ? `<small>The app had it in ${esc(b.location)}</small>` : toStore && b.location ? `<small>From ${esc(b.location)}</small>` : ''}${p.ok ? `<em class="ok">✓ ${p.fix ? 'Corrected' : 'Matches'}</em>` : ''}${p.how === 'fill' && shownAs(runBin(no)) ? `<small>${esc(shownAs(runBin(no)))}</small>` : ''}${missingTag(b)}</span>${sent ? '' :
         `<div>${p.ok ? '' : `<button class="yes" data-ok="${esc(no)}">Matches</button>`}<button data-fix="${esc(no)}">Fix</button><button class="x" data-drop="${esc(no)}" aria-label="Take bin ${esc(no)} off the list">✕</button></div>`}</li>`; }).join('')}</ul><br>` : '';
     $('#goners').innerHTML = g.length ? `<h2>Not here</h2><ul class="list">${g.map(([no, x]) => `<li><span><b>${esc(no)}</b> ${esc(runBin(no)?.subcategory)}<small>${GONE[x.what]}${x.to ? `: ${esc(placeName(x.to))}` : ''}</small></span></li>`).join('')}</ul><br>` : '';
     const asks = runRequests();
@@ -1933,9 +1936,12 @@ function editBin(no, from) {
 // ---------------------------------------------------------------- count
 const placeIcon = code => icon(ICONS[code] ? code : 'checklist');
 // The colored heading of a count: where, how many counted, how many still missing
-const banner = (code, seen, missing) => `<div class="banner ${esc(code)}">${placeIcon(code)}<div><strong>${esc(placeName(code))}</strong>
-  <div id="progress">${seen == null ? 'Loading…' : `${plural(seen, 'bin')} counted · ${missing} still to find`}</div>
-  <div class="bar"><i style="width:${seen ? Math.round(100 * seen / (seen + missing)) : 0}%"></i></div></div></div>`;
+const empties = bins => bins.filter(b => b.status !== 'Active').length;
+// Empty bins are named apart, so the number of full bins can be trusted. empty is null on counts finished before setup file 0012.
+const countText = (all, empty) => empty == null ? plural(all, 'bin') : empty ? `${all - empty} full · ${empty} empty` : plural(all, 'full bin');
+const banner = (code, seen, missing, full = seen ? seen.length - empties(seen) : 0) => `<div class="banner ${esc(code)}">${placeIcon(code)}<div><strong>${esc(placeName(code))}</strong>
+  <div id="progress">${seen == null ? 'Loading…' : `${countText(seen.length, empties(seen))} counted<br>${missing} still to find`}</div>
+  <div class="bar"><i style="width:${full ? Math.round(100 * full / (full + missing)) : 0}%"></i></div></div></div>`;
 const placeName = code => lists.locations.find(l => l.code === code)?.name || 'No location';
 const storeDate = t => showDate(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(t)));
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
@@ -1973,7 +1979,7 @@ async function countHome() {
   const drawPast = () => {
     const done = finished();
     $('#past').innerHTML = `<ul class="list">${done.slice(0, shown).map(r =>
-      `<li>${placeIcon(r.location_code)}<span><b>${esc(placeName(r.location_code))}</b><small>${storeDate(r.finished_at)} · ${plural(r.counted, 'bin')}</small><em class="${r.missing.length ? 'miss' : 'ok'}">${r.missing.length ? `${r.missing.length} missing` : 'All found'}</em></span><button data-done="${r.id}">Open</button></li>`).join('')}</ul>
+      `<li>${placeIcon(r.location_code)}<span><b>${esc(placeName(r.location_code))}</b><small>${storeDate(r.finished_at)} · ${countText(r.counted, r.counted_empty)}</small><em class="${r.missing.length ? 'miss' : 'ok'}">${r.missing.length ? `${r.missing.length} missing` : 'All found'}</em></span><button data-done="${r.id}">Open</button></li>`).join('')}</ul>
       <div id="pastproblem"></div>${done.length > shown ? button('older', 'Show older') : ''}`;
     document.querySelectorAll('[data-done]').forEach(b => { b.onclick = () => countResult(rows.find(r => String(r.id) === b.dataset.done)); });
     if ($('#older')) $('#older').onclick = async ev => {
@@ -2007,7 +2013,7 @@ function counting(c) {
       const now = await countState(c);
       if (at !== screenNo) return;
       state = now;
-      $('.banner').outerHTML = banner(c.location_code, state.seen.length, state.missing.length);
+      $('.banner').outerHTML = banner(c.location_code, state.seen, state.missing.length);
       $('#counted').innerHTML = state.seen.length ? `<h2>Just counted</h2><ul class="list">${state.seen.slice(0, 5).map(b =>
         `<li><i class="done" aria-hidden="true">✓</i><span><b>${esc(b.bin_no)}</b> ${esc(b.subcategory || 'Empty bin')}</span><button data-undo="${esc(b.bin_no)}">Remove</button></li>`).join('')}</ul>` : '';
       document.querySelectorAll('[data-undo]').forEach(u => { u.onclick = () => busy(u, async () => {
@@ -2041,8 +2047,8 @@ function counting(c) {
       $('#differs').onclick = () => form(n, {}, LABEL);
       return;
     }
-    rest.innerHTML = `${away ? `<p class="note warn">The app has bin ${n} in ${esc(b.location || 'no location')}, not here. Check the number.</p>` : ''}${binCard(b)}
-      ${b.status === 'Active' ? '<p>Does the bin say the same?</p>' : ''}<div id="problem"></div>${button('same', '')}${button('differs', b.status === 'Active' ? 'No, something is different' : 'No, it has items in it')}`;
+    rest.innerHTML = `${away ? `<p class="note warn">The app has bin ${n} in ${esc(b.location || 'no location')}, not here. Check the number.</p>` : ''}${b.status === 'Empty' ? shownNote(b) : ''}${binCard(b)}
+      ${b.status === 'Active' ? '<p>Does the bin say the same?</p>' : '<p>Is it empty?</p>'}<div id="problem"></div>${button('same', '')}${button('differs', b.status === 'Active' ? 'No, something is different' : 'No, it has items in it')}`;
     count('#same', b.status === 'Active' ? (away ? 'Yes, move it here and count it' : 'Yes, count it') : (away ? 'It is empty, move it here' : 'It is empty, count it'), 'go');
     $('#differs').onclick = () => form(n, b.status === 'Active' ? b : {}, LABEL);
   });
@@ -2056,14 +2062,14 @@ async function countReview(c) {
   try { state = await countState(c); } catch (e) { if (at === screenNo || e.signedOut) showProblem(e, main); return; }
   if (at !== screenNo) return;
   const m = state.missing;
-  main.innerHTML = `${banner(c.location_code, state.seen.length, m.length)}
+  main.innerHTML = `${banner(c.location_code, state.seen, m.length)}
     ${m.length ? `<p>The app says these full bins are here, but nobody has counted them.</p><ul class="list">${m.map(b =>
       `<li><i class="dot big" style="background:${COLORS[b.label_color] || '#fff'}"></i><span><b>${esc(b.bin_no)}</b> ${esc(b.subcategory)}<small>${esc(b.label_color || '')} · packed ${showDate(b.packed_on)}</small></span><button data-fix="${esc(b.bin_no)}">Sort out</button></li>`).join('')}</ul>${button('print', 'Print this list')}`
     : `<p class="note good">${state.seen.length ? 'Every full bin was found.' : 'No bins are expected here.'}</p>`}
     ${button('more', 'Keep counting')}<h2>Done?</h2><div id="problem"></div>
     <button class="go" id="finish"${state.seen.length ? '' : ' disabled'}>${m.length ? `Finish with ${m.length} missing` : 'Finish count'}</button>${button('cancel', 'Throw away this count')}`;
   document.querySelectorAll('[data-fix]').forEach(x => { x.onclick = () => missingBin(c, m.find(b => b.bin_no === x.dataset.fix)); });
-  if ($('#print')) $('#print').onclick = () => countResult({ ...c, counted: state.seen.length, missing: m.map(b => b.bin_no) }, () => countReview(c));
+  if ($('#print')) $('#print').onclick = () => countResult({ ...c, counted: state.seen.length, counted_empty: empties(state.seen), missing: m.map(b => b.bin_no) }, () => countReview(c));
   $('#more').onclick = () => counting(c);
   $('#finish').onclick = ev => {
     if (m.length && !confirm(`Finish with ${plural(m.length, 'bin')} missing? They stay in the app as they are, and are listed on this count.`)) return;
@@ -2107,7 +2113,7 @@ async function countResult(c, back = countHome) {
   const now = b => b.status !== 'Active' ? (b.status === 'Empty' ? 'Empty' : 'Thrown out') : esc(b.location || 'No location');
   $('#paper').innerHTML = `<div class="papertop">${LOGO}<h1>Count: ${esc(placeName(c.location_code))}</h1><p>Style Encore Chesapeake · ${
     c.finished_at ? `finished ${storeDate(c.finished_at)} by ${esc(c.finished_by)}` : `${showDate(today())}, still counting`}${cfg.env === 'live' ? '' : ' · TEST DATA'}</p>
-    <p>${plural(c.counted, 'bin')} counted · ${c.missing.length} missing</p></div>${rows.length ? `<h2>Missing bins</h2>${
+    <p>${countText(c.counted, c.counted_empty)} counted · ${c.missing.length} missing</p></div>${rows.length ? `<h2>Missing bins</h2>${
     table(['Found?', 'Bin', 'Subcategory', 'Packed', 'App says now'], rows.map(b => ['<i class="tick"></i>', `<b>${esc(b.bin_no)}</b>`, b.status === 'Active' ? what(b) : '', showDate(b.packed_on), now(b)]))}`
     : '<p class="note good">Every full bin was found.</p>'}`;
   $('#print').disabled = false;
