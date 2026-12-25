@@ -1,5 +1,5 @@
-import { supabaseApi } from './api.js?v=44';   // raise v here, on the next line and in index.html with every update
-import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=44';
+import { supabaseApi } from './api.js?v=45';   // raise v here, on the next line and in index.html with every update
+import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=45';
 
 const cfg = window.BSM_CONFIG;
 const $ = (s, el = document) => el.querySelector(s);
@@ -1891,15 +1891,19 @@ function wireStackLink() {
   $('#bin').addEventListener('input', show); show();
   $('#toStack').onclick = () => emptyStack();
 }
-function emptyStack(no, note = '') {
-  const KEEP = `bsm-stack-${cfg.env}-${me.id}`, kept = stored(KEEP), typed = new Set(kept?.on === today() ? kept.bins : []);
+// Bins on the Back Room floor being filled with sorted buys (owner): empty until the lid goes on
+const SORTING = 'Sorting bins count as empty until the lid goes on.';
+// c: an open count. Then the bins are at the count's place, and saving counts them too (setup file 0014).
+function emptyStack(no, note = '', c = null) {
+  const PLACE = c?.location_code || 'BR', KEEP = `bsm-stack-${cfg.env}-${me.id}${c ? `-count${c.id}` : ''}`, kept = stored(KEEP), typed = new Set(kept?.on === today() ? kept.bins : []);
   let known = null;   // every bin in the app, by number
   const sure = new Set();   // shown as full, but the person said it is empty
-  const at = start('Empty stack', `${note}<p class="muted">For empty bins in the Back Room, ready to be used again. Type each number, look the list over, then save.</p>
+  const at = start(c ? 'Count empty bins' : 'Empty stack', `${note}<p class="muted">${c ? `Type every empty bin you find in ${esc(placeName(PLACE))}, look the list over, then count them all.` : 'For empty bins in the Back Room, ready to be used again. Type each number, look the list over, then save.'}${PLACE === 'BR' ? ` ${SORTING}` : ''}</p>
     ${binField}<div id="last" role="status"></div><div id="problem"></div><button class="go" id="save" disabled>Save</button><div id="rows"></div>
     <p class="muted" id="nextno"></p>${button('clear', 'Clear this list')}`);
   const input = $('#bin');
-  const kindOf = n => { const b = known.get(n); return !b || b.status === 'Disposed' ? 'new' : b.status === 'Active' ? 'full' : b.location_code !== 'BR' ? 'away' : 'fine'; };
+  if (c) setBack(() => counting(c));
+  const kindOf = n => { const b = known.get(n); return !b || b.status === 'Disposed' ? 'new' : b.status === 'Active' ? 'full' : b.location_code !== PLACE ? 'away' : 'fine'; };
   const sorted = () => { const g = { full: [], new: [], away: [], fine: [] }; [...typed].reverse().forEach(n => g[kindOf(n)].push(n)); return g; };
   const row = (n, words, more = '') => `<li><span><b>${n}</b> ${words}</span>${more}<button class="x" data-drop="${n}" aria-label="Take bin ${n} off the list">✕</button></li>`;
   const group = (title, hint, rows) => rows.length ? `<h2>${title} <small>${plural(rows.length, 'bin')}</small></h2><p class="muted">${hint}</p><ul class="list">${rows.join('')}</ul>` : '';
@@ -1910,18 +1914,18 @@ function emptyStack(no, note = '') {
     if (!known) { $('#rows').innerHTML = typed.size ? `<p class="muted">${plural(typed.size, 'bin')} typed: ${[...typed].join(', ')}</p>` : ''; s.disabled = true; return; }
     const g = sorted(), changes = g.full.length + g.new.length + g.away.length;
     const out = [...known.values()].filter(b => b.status === 'Disposed' && !typed.has(b.bin_no)).map(b => b.bin_no);
-    $('#nextno').innerHTML = nextNumber([...known.keys(), ...typed], out);
+    $('#nextno').innerHTML = c ? '' : nextNumber([...known.keys(), ...typed], out);
     $('#rows').innerHTML = group('Shown as full', 'Saving marks them empty. If one has items in it, tap <b>Not empty</b>.', g.full.map(n => { const b = known.get(n);
         return row(n, `${esc(b.subcategory)}<small>packed ${showDate(b.packed_on)} · ${esc(b.location || 'no location')}</small>`, `<button data-keep="${n}">Not empty</button>`); }))
       + group('New to the app', 'Saving adds them as empty bins. Check that each number is right.', g.new.map(n => row(n, known.get(n) ? 'Empty bin<small>The app says it was thrown out.</small>' : 'Empty bin')))
-      + group('Shown somewhere else', 'Already empty. Saving puts them in the Back Room.', g.away.map(n => row(n, `Empty bin<small>now in ${esc(known.get(n).location || 'no location')}</small>`)))
+      + group('Shown somewhere else', `Already empty. Saving puts them in ${esc(placeName(PLACE))}.`, g.away.map(n => row(n, `Empty bin<small>now in ${esc(known.get(n).location || 'no location')}</small>`)))
       + (g.fine.length ? `<h2>Already right <small>${plural(g.fine.length, 'bin')}</small></h2><p class="muted">${g.fine.join(', ')}</p>` : '');
     document.querySelectorAll('[data-drop]').forEach(x => { x.onclick = () => { typed.delete(x.dataset.drop); $('#last').innerHTML = ''; draw(); }; });
     document.querySelectorAll('[data-keep]').forEach(x => { x.onclick = () => keepFull(x.dataset.keep); });
-    if (s.textContent !== 'Saving…') { s.disabled = !typed.size; s.textContent = !typed.size ? 'Save' : changes ? `Save ${plural(changes, 'change')}` : 'Done, nothing to change'; }
+    if (s.textContent !== 'Saving…') { s.disabled = !typed.size; s.textContent = c ? (typed.size ? `Count ${plural(typed.size, 'empty bin')}` : 'Count') : !typed.size ? 'Save' : changes ? `Save ${plural(changes, 'change')}` : 'Done, nothing to change'; }
   };
   // It has items in it after all: off this list, and on to its details, where it can be fixed or moved. Back returns here.
-  const keepFull = n => { typed.delete(n); sure.delete(n); draw(); toast(`Bin ${n} taken off this list`); editBin(n, { back: () => emptyStack() }); };
+  const keepFull = n => { typed.delete(n); sure.delete(n); draw(); toast(`Bin ${n} taken off this list`); editBin(n, { back: () => emptyStack(null, '', c) }); };
   const SAYS = { full: 'the app shows it as full', new: 'new to the app', away: 'already empty', fine: 'already empty' };
   const say = (n, words) => {
     if (!words && known && kindOf(n) === 'full') {   // the one case that needs an answer
@@ -1953,13 +1957,15 @@ function emptyStack(no, note = '') {
     const g = sorted(), changes = [...g.full, ...g.new, ...g.away];
     const ask = g.full.filter(n => !sure.has(n));
     if (ask.length && !confirm(`The app shows ${ask.length === 1 ? 'this bin' : 'these bins'} as full: ${ask.join(', ')}. Mark ${ask.length === 1 ? 'it' : 'them'} empty?`)) return;
-    const a = changes.length ? await api.run('empty_stack', { p_location: 'BR', p_bins: changes.map(n => ({ bin: n, packed_on: known.get(n)?.status === 'Active' ? known.get(n).packed_on : null })) })
+    const send = l => l.map(n => ({ bin: n, packed_on: known.get(n)?.status === 'Active' ? known.get(n).packed_on : null }));
+    const a = c ? await api.run('count_empties', { p_session: c.id, p_bins: send([...typed]) }) : changes.length ? await api.run('empty_stack', { p_location: PLACE, p_bins: send(changes) })
       : { emptied: [], added: [], moved: [], changed: [] };
     store(KEEP, a.changed.length ? { on: today(), bins: a.changed } : null);
     if (at !== screenNo) return toast('Empty stack saved');
-    const did = [[a.emptied, 'marked empty'], [a.added, 'added as empty'], [a.moved, 'put in the Back Room']].filter(x => x[0].length).map(([l, t]) => `${l.length} ${t}`);
+    if (c && !a.changed.length) { toast(`${plural(typed.size, 'empty bin')} counted`); return counting(c); }
+    const did = [[a.emptied, 'marked empty'], [a.added, 'added as empty'], [a.moved, `put in ${esc(placeName(PLACE))}`]].filter(x => x[0].length).map(([l, t]) => `${l.length} ${t}`);
     emptyStack(null, `<p class="note good" role="status">${did.length ? `Saved: ${did.join(', ')}.` : changes.length ? (a.changed.length ? 'Looked at the list.' : 'Saved. The app already had these changes.') : 'Nothing needed changing.'}${g.fine.length ? ` ${g.fine.length} already right.` : ''}</p>${
-      a.changed.length ? `<p class="note warn">Someone just filled ${a.changed.length === 1 ? 'this bin' : 'these bins'}, so nothing was changed there: ${a.changed.join(', ')}. Look again and take off any that are full.</p>` : ''}`);
+      a.changed.length ? `<p class="note warn">Someone just filled ${a.changed.length === 1 ? 'this bin' : 'these bins'}, so nothing was changed there: ${a.changed.join(', ')}. Look again and take off any that are full.</p>` : ''}`, c);
   });
   if (no) { typed.add(no); }
   draw(); if (no) say(no, 'on the list');
@@ -2037,9 +2043,11 @@ const placeIcon = code => icon(ICONS[code] ? code : 'checklist');
 const empties = bins => bins.filter(b => b.status !== 'Active').length;
 // Empty bins are named apart, so the number of full bins can be trusted. empty is null on counts finished before setup file 0012.
 const countText = (all, empty) => empty == null ? plural(all, 'bin') : empty ? `${all - empty} full · ${empty} empty` : plural(all, 'full bin');
-const banner = (code, seen, missing, full = seen ? seen.length - empties(seen) : 0) => `<div class="banner ${esc(code)}">${placeIcon(code)}<div><strong>${esc(placeName(code))}</strong>
-  <div id="progress">${seen == null ? 'Loading…' : `${countText(seen.length, empties(seen))} counted<br>${missing} still to find`}</div>
-  <div class="bar"><i style="width:${full ? Math.round(100 * full / (full + missing)) : 0}%"></i></div></div></div>`;
+// How many are missing: full ones, and empty ones apart
+const gapText = (full, empty) => empty ? `${full} full · ${empty} empty` : `${full}`;
+const banner = (code, seen, missing, bare = 0, all = (seen?.length || 0) + missing + bare) => `<div class="banner ${esc(code)}">${placeIcon(code)}<div><strong>${esc(placeName(code))}</strong>
+  <div id="progress">${seen == null ? 'Loading…' : `${countText(seen.length, empties(seen))} counted<br>${gapText(missing, bare)} still to find`}</div>
+  <div class="bar"><i style="width:${seen?.length ? Math.round(100 * seen.length / all) : 0}%"></i></div></div></div>`;
 const placeName = code => lists.locations.find(l => l.code === code)?.name || 'No location';
 const storeDate = t => showDate(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(t)));
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
@@ -2077,7 +2085,7 @@ async function countHome() {
   const drawPast = () => {
     const done = finished();
     $('#past').innerHTML = `<ul class="list">${done.slice(0, shown).map(r =>
-      `<li>${placeIcon(r.location_code)}<span><b>${esc(placeName(r.location_code))}</b><small>${storeDate(r.finished_at)} · ${countText(r.counted, r.counted_empty)}</small><em class="${r.missing.length ? 'miss' : 'ok'}">${r.missing.length ? `${r.missing.length} missing` : 'All found'}</em></span><button data-done="${r.id}">Open</button></li>`).join('')}</ul>
+      `<li>${placeIcon(r.location_code)}<span><b>${esc(placeName(r.location_code))}</b><small>${storeDate(r.finished_at)} · ${countText(r.counted, r.counted_empty)}</small><em class="${r.missing.length + (r.missing_empty?.length || 0) ? 'miss' : 'ok'}">${r.missing.length + (r.missing_empty?.length || 0) ? `${r.missing.length + (r.missing_empty?.length || 0)} missing` : 'All found'}</em></span><button data-done="${r.id}">Open</button></li>`).join('')}</ul>
       <div id="pastproblem"></div>${done.length > shown ? button('older', 'Show older') : ''}`;
     document.querySelectorAll('[data-done]').forEach(b => { b.onclick = () => countResult(rows.find(r => String(r.id) === b.dataset.done)); });
     if ($('#older')) $('#older').onclick = async ev => {
@@ -2097,21 +2105,23 @@ async function countState(c) {
   const [seen, bins] = await Promise.all([api.read('count_session_bins', `session_id=eq.${c.id}&order=seen_at.desc`), api.read('bins_now', 'order=bin_no')]);
   const byId = new Map(bins.map(b => [b.id, b])), ids = new Set(seen.map(s => s.bin_id));
   return { seen: seen.map(s => byId.get(s.bin_id)), has: no => seen.some(s => byId.get(s.bin_id)?.bin_no === no),
-    missing: bins.filter(b => b.status === 'Active' && b.location_code === c.location_code && !ids.has(b.id)) };
+    missing: bins.filter(b => b.status === 'Active' && b.location_code === c.location_code && !ids.has(b.id)),
+    bare: bins.filter(b => b.status === 'Empty' && b.location_code === c.location_code && !ids.has(b.id)) };
 }
 
 function counting(c) {
-  const at = start('Count', `${banner(c.location_code)}${c.location_code === 'BR' ? '<p class="muted">Count bins with a top on. Skip the empty stack and the bins used for sorting.</p>' : ''}
-    ${binField}<div id="rest"></div><div id="counted"></div>${button('review', 'See what is missing')}`);
+  const at = start('Count', `${banner(c.location_code)}<p class="muted">Count every bin, full or empty.${c.location_code === 'BR' ? ` ${SORTING}` : ''}</p>
+    ${binField}<div id="rest"></div>${lists.setup >= 14 ? button('bares', 'Type the empty bins all at once') : ''}<div id="counted"></div>${button('review', 'See what is missing')}`);
   setBack(countHome);
   $('#review').onclick = () => countReview(c);
+  if ($('#bares')) $('#bares').onclick = () => emptyStack(null, '', c);
   let state = null;
   const refresh = async () => {
     try {
       const now = await countState(c);
       if (at !== screenNo) return;
       state = now;
-      $('.banner').outerHTML = banner(c.location_code, state.seen, state.missing.length);
+      $('.banner').outerHTML = banner(c.location_code, state.seen, state.missing.length, state.bare.length);
       $('#counted').innerHTML = state.seen.length ? `<h2>Just counted</h2><ul class="list">${state.seen.slice(0, 5).map(b =>
         `<li><i class="done" aria-hidden="true">✓</i><span><b>${esc(b.bin_no)}</b> ${esc(b.subcategory || 'Empty bin')}</span><button data-undo="${esc(b.bin_no)}">Remove</button></li>`).join('')}</ul>` : '';
       document.querySelectorAll('[data-undo]').forEach(u => { u.onclick = () => busy(u, async () => {
@@ -2171,18 +2181,20 @@ async function countReview(c) {
   let state;
   try { state = await countState(c); } catch (e) { if (at === screenNo || e.signedOut) showProblem(e, main); return; }
   if (at !== screenNo) return;
-  const m = state.missing;
-  main.innerHTML = `${banner(c.location_code, state.seen, m.length)}
+  const m = state.missing, bare = state.bare, gone = m.length + bare.length;
+  main.innerHTML = `${banner(c.location_code, state.seen, m.length, bare.length)}
     ${m.length ? `<p>The app says these full bins are here, but nobody has counted them.</p><ul class="list">${m.map(b =>
-      `<li><i class="dot big" style="background:${COLORS[b.label_color] || '#fff'}"></i><span><b>${esc(b.bin_no)}</b> ${esc(b.subcategory)}<small>${esc(b.label_color || '')} · packed ${showDate(b.packed_on)}</small></span><button data-fix="${esc(b.bin_no)}">Sort out</button></li>`).join('')}</ul>${button('print', 'Print this list')}`
-    : `<p class="note good">${state.seen.length ? 'Every full bin was found.' : 'No bins are expected here.'}</p>`}
+      `<li><i class="dot big" style="background:${COLORS[b.label_color] || '#fff'}"></i><span><b>${esc(b.bin_no)}</b> ${esc(b.subcategory)}<small>${esc(b.label_color || '')} · packed ${showDate(b.packed_on)}</small></span><button data-fix="${esc(b.bin_no)}">Sort out</button></li>`).join('')}</ul>`
+    : `<p class="note good">${bare.length ? 'No full bins are missing.' : state.seen.length ? 'Every bin was found.' : 'No bins are expected here.'}</p>`}
+    ${bare.length ? `<h2>Empty bins not counted <small>${plural(bare.length, 'bin')}</small></h2><p class="muted">The app says these empty bins are here too. Tap one to sort it out.</p>
+      <div class="ticks chips">${bare.map(b => `<button type="button" data-fix="${esc(b.bin_no)}">${esc(b.bin_no)}</button>`).join('')}</div>` : ''}${gone ? button('print', 'Print this list') : ''}
     ${button('more', 'Keep counting')}<h2>Done?</h2><div id="problem"></div>
-    <button class="go" id="finish"${state.seen.length ? '' : ' disabled'}>${m.length ? `Finish with ${m.length} missing` : 'Finish count'}</button>${button('cancel', 'Throw away this count')}`;
-  document.querySelectorAll('[data-fix]').forEach(x => { x.onclick = () => missingBin(c, m.find(b => b.bin_no === x.dataset.fix)); });
-  if ($('#print')) $('#print').onclick = () => countResult({ ...c, counted: state.seen.length, counted_empty: empties(state.seen), missing: m.map(b => b.bin_no) }, () => countReview(c));
+    <button class="go" id="finish"${state.seen.length ? '' : ' disabled'}>${gone ? `Finish with ${gone} missing` : 'Finish count'}</button>${button('cancel', 'Throw away this count')}`;
+  document.querySelectorAll('[data-fix]').forEach(x => { x.onclick = () => missingBin(c, [...m, ...bare].find(b => b.bin_no === x.dataset.fix)); });
+  if ($('#print')) $('#print').onclick = () => countResult({ ...c, counted: state.seen.length, counted_empty: empties(state.seen), missing: m.map(b => b.bin_no), missing_empty: bare.map(b => b.bin_no) }, () => countReview(c));
   $('#more').onclick = () => counting(c);
   $('#finish').onclick = ev => {
-    if (m.length && !confirm(`Finish with ${plural(m.length, 'bin')} missing? They stay in the app as they are, and are listed on this count.`)) return;
+    if (gone && !confirm(`Finish with ${plural(gone, 'bin')} missing? They stay in the app as they are, and are listed on this count.`)) return;
     busy(ev.currentTarget, async () => { await api.run('finish_count', { p_session: c.id }); toast('Count finished'); countHome(); });
   };
   $('#cancel').onclick = ev => {
@@ -2194,10 +2206,10 @@ async function countReview(c) {
 // One missing bin: found after all, emptied, thrown out, or somewhere else
 function missingBin(c, b) {
   const n = b.bin_no;
-  start(`Bin ${n}`, `${binCard(b)}${radios('fate', 'What happened to it?', [{ value: 'found', text: 'Found it here' }, { value: 'Empty', text: 'Emptied' },
+  start(`Bin ${n}`, `${binCard(b)}${radios('fate', 'What happened to it?', [{ value: 'found', text: 'Found it here' }, ...(b.status === 'Active' ? [{ value: 'Empty', text: 'Emptied' }] : []),
     { value: 'Disposed', text: 'Bin thrown out' }, { value: 'moved', text: 'Somewhere else' }], null)}
     <div id="where" hidden>${radios('to', 'Where is it?', binPlaces().filter(l => l.code !== c.location_code).map(l => ({ value: l.code, text: l.name.replace('Offsite Storage', 'Offsite') })), null)}</div>
-    <p class="muted">Not sure? Go back and leave it on the missing list.</p><div id="problem"></div><button class="go" id="save">Save</button>`);
+    <p class="muted">${b.status === 'Empty' ? 'Filled again? Go back, type its number in the count and enter what is in it. ' : ''}Not sure? Go back and leave it on the missing list.</p><div id="problem"></div><button class="go" id="save">Save</button>`);
   setBack(() => countReview(c));
   document.querySelectorAll('input[name=fate]').forEach(r => { r.onchange = () => { $('#where').hidden = picked('fate') !== 'moved'; }; });
   $('#save').onclick = ev => busy(ev.currentTarget, async () => {
@@ -2207,7 +2219,7 @@ function missingBin(c, b) {
     if (fate === 'found') await api.run('count_bin', { p_session: c.id, p_bin_no: n, p_move_here: false });
     else if (fate === 'moved') await api.run('move_bin', { p_bin_no: n, p_to: to, p_on: today() });
     else await api.run('empty_bin', { p_bin_no: n, p_status: fate, p_on: today() });
-    toast(`Bin ${n} saved`); countReview(c);
+    toast(fate === 'Empty' ? `Bin ${n} is empty now. Count it when you find it` : `Bin ${n} saved`); countReview(c);
   });
 }
 
@@ -2223,9 +2235,10 @@ async function countResult(c, back = countHome) {
   const now = b => b.status !== 'Active' ? (b.status === 'Empty' ? 'Empty' : 'Thrown out') : esc(b.location || 'No location');
   $('#paper').innerHTML = `<div class="papertop">${LOGO}<h1>Count: ${esc(placeName(c.location_code))}</h1><p>Style Encore Chesapeake · ${
     c.finished_at ? `finished ${storeDate(c.finished_at)} by ${esc(c.finished_by)}` : `${showDate(today())}, still counting`}${cfg.env === 'live' ? '' : ' · TEST DATA'}</p>
-    <p>${countText(c.counted, c.counted_empty)} counted · ${c.missing.length} missing</p></div>${rows.length ? `<h2>Missing bins</h2>${
+    <p>${countText(c.counted, c.counted_empty)} counted · ${gapText(c.missing.length, c.missing_empty?.length)} missing</p></div>${rows.length ? `<h2>Missing bins</h2>${
     table(['Found?', 'Bin', 'Subcategory', 'Packed', 'App says now'], rows.map(b => ['<i class="tick"></i>', `<b>${esc(b.bin_no)}</b>`, b.status === 'Active' ? what(b) : '', showDate(b.packed_on), now(b)]))}`
-    : '<p class="note good">Every full bin was found.</p>'}`;
+    : `<p class="note good">${c.missing_empty && !c.missing_empty.length ? 'Every bin was found.' : 'Every full bin was found.'}</p>`}${
+    c.missing_empty?.length ? `<h2>Empty bins not found</h2><div class="ticks">${c.missing_empty.map(n => `<span><i class="tick"></i><b>${esc(n)}</b></span>`).join('')}</div>` : ''}`;
   $('#print').disabled = false;
   $('#print').onclick = () => print();
 }
@@ -2309,7 +2322,7 @@ async function report(kind, sub = null) {
         ? table(['Bin', 'Subcategory', 'Packed', 'Days', 'Color'], list.map(b => [`<b>${esc(b.bin_no)}</b>`, what(b), showDate(b.packed_on), b.days_old, esc(b.label_color)]))
         : table(['Here?', 'Bin', 'Subcategory', 'Packed'], list.map(b => ['<i class="tick"></i>', `<b>${esc(b.bin_no)}</b>`, b.status === 'Active' ? what(b) : 'Empty', showDate(b.packed_on)])));
     }
-    if (kind === 'empties' && parts.length) parts.unshift('<p class="note good noprint" id="left" role="status"></p>');
+    if (kind === 'empties' && parts.length) parts.unshift(`<p class="note good noprint" id="left" role="status"></p>${!where || where === 'BR' ? `<p>Look at the sorting bins too. ${SORTING}</p>` : ''}`);
     if (kind === 'empties' && parts.length) parts.push(`<h2>After ticking</h2><p><b>In the stack, but not on this list:</b> type it in ${canStack() ? 'Empty stack (New bin → Enter a stack of empty bins)' : 'Empty bin'}.</p>
       <p><b>On this list, but not in the stack:</b> look for it. If it has been filled, enter it in New bin. If it is gone for good, mark it thrown out in Empty bin.</p>`);
     const counted = kind === 'empties' ? empty : full;
