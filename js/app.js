@@ -1,5 +1,5 @@
-import { supabaseApi } from './api.js?v=33';   // raise v here, on the next line and in index.html with every update
-import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=33';
+import { supabaseApi } from './api.js?v=34';   // raise v here, on the next line and in index.html with every update
+import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=34';
 
 const cfg = window.BSM_CONFIG;
 const $ = (s, el = document) => el.querySelector(s);
@@ -254,7 +254,9 @@ const dateField = (label, value = today()) => `<div class="field"><label for="da
 const radios = (name, legend, items, value) => `<fieldset class="field"><legend>${legend}</legend><div class="choices">${items.map(i =>
   `<label><input type="radio" name="${name}" value="${esc(i.value)}"${i.value === value ? ' checked' : ''}><span>${i.dot ? `<i class="dot" style="background:${i.dot}"></i>` : ''}${esc(i.text)}</span></label>`).join('')}</div></fieldset>`;
 const picked = name => $(`input[name=${name}]:checked`)?.value ?? null;
-const places = (legend, value, name = 'loc') => radios(name, legend, lists.locations.filter(l => l.active || l.code === value)
+// Where a bin can be. The floor has no bins, so it is offered only for a bin already marked there (keep), to correct it.
+const binPlaces = keep => lists.locations.filter(l => (l.active && l.code !== 'FL') || (keep && l.code === keep));
+const places = (legend, value, name = 'loc') => radios(name, legend, binPlaces(value)
   .map(l => ({ value: l.code, text: l.name.replace('Offsite Storage', 'Offsite') })), value);
 
 const labelBox = (name, on) => `<label><input type="checkbox" name="label" value="${esc(name)}"${on ? ' checked' : ''}><span>${esc(name)}</span></label>`;
@@ -785,7 +787,7 @@ function checkSheet(lines, facts) {
       ask('Which bin number is this?', ...(v.bin_options || (v.bin ? [v.bin] : [])).map(n => say(n, sure('bin', n)))); continue;
     }
     if (r.l.sheet_type === 'MOVE' && !v.date) { askPage(r, 'date', `What day was this storage run? The date at the top of page ${r.l.page_no} isn't clear.`); continue; }
-    if (v.action === 'counted' && !v.location) { askPage(r, 'location', `Where was page ${r.l.page_no} counted?`, lists.locations.filter(l => l.active && l.code !== 'FL').map(l => say(l.name, sure('location', l.code)))); continue; }
+    if (v.action === 'counted' && !v.location) { askPage(r, 'location', `Where was page ${r.l.page_no} counted?`, binPlaces().map(l => say(l.name, sure('location', l.code)))); continue; }
     if (v.action === 'moved' && !v.location && r.l.sheet_type === 'MOVE') { askPage(r, 'location', `Which storage location is page ${r.l.page_no} for?`, lists.locations.filter(l => l.active && l.is_storage).map(l => say(l.name, sure('location', l.code)))); continue; }
     if (v.action === 'counted') { countLine(r, { doubt, sure, ask }); continue; }
     if (!v.date || doubt('date') || v.date > today())
@@ -797,7 +799,7 @@ function checkSheet(lines, facts) {
       askContents(v, sub, { doubt, sure, ask });
     }
     if (v.action === 'moved' && (!v.location || doubt('location')))
-      ask('Where did it go?', ...lists.locations.filter(l => l.active && l.code !== 'FL').map(l => say(l.name, sure('location', l.code))));
+      ask('Where did it go?', ...binPlaces().map(l => say(l.name, sure('location', l.code))));
     if (r.ask && (r.ask.text.includes('date') || v.action === 'moved')) continue;
 
     // compare with the app
@@ -1258,7 +1260,7 @@ async function openRequest(id) {
     <h2>Which bins did you move?</h2><p class="muted">${toStore ? 'First Out and oldest bins are first.' : 'Newest bins are first, so the oldest stay at the store.'} Tick what you really moved. Any bin is fine. Check each one against its label, and tap <b>Fix</b> if something is wrong.</p>
     ${from.length > 1 ? radios('from', 'Show bins in', [{ value: '', text: 'All' }, ...from.map(l => ({ value: l.code, text: short(l.name) }))], '') : ''}
     <div id="fits"></div><div class="field"><label for="bin">Add another bin #</label><input id="bin" class="binno" inputmode="numeric" maxlength="3" autocomplete="off" placeholder="000"></div><div id="addproblem"></div>
-    ${radios('to', 'Where did they go?', lists.locations.filter(l => l.active && l.is_storage !== toStore).map(l => ({ value: l.code, text: short(l.name) })), toStore ? 'BR' : null)}${dateField('Date moved')}
+    ${radios('to', 'Where did they go?', binPlaces().filter(l => l.is_storage !== toStore).map(l => ({ value: l.code, text: short(l.name) })), toStore ? 'BR' : null)}${dateField('Date moved')}
     <div id="problem"></div><button class="go" id="finish"></button>${button('part', '')}
     <h2>Or</h2>${button('change', 'Change this request')}${button('already', 'Already taken care of')}${button('cancel', 'Cancel this request')}`;
   unsaved = () => ticked.size > 0;
@@ -1287,7 +1289,7 @@ async function openRequest(id) {
     held.append(...main.childNodes);
     header(`${isFull ? 'Fix' : b ? 'Fill' : 'Add'} bin ${n}`, true);
     main.innerHTML = `<div id="rest"><p class="muted">Copy what is written on the bin. You go back to the request after saving.</p>${detailFields(b || {}, false)}<div id="refilled"></div>
-      ${b?.location_code ? '' : radios('loc', 'Where was it before this move?', lists.locations.filter(l => l.active && l.is_storage === toStore).map(l => ({ value: l.code, text: short(l.name) })), toStore ? null : 'BR')}
+      ${b?.location_code ? '' : radios('loc', 'Where was it before this move?', binPlaces().filter(l => l.is_storage === toStore).map(l => ({ value: l.code, text: short(l.name) })), toStore ? null : 'BR')}
       <div id="problem"></div><button class="go" id="save">Save and go back to the request</button></div>`;
     scrollTo(0, 0);
     wireDetails();
@@ -1418,7 +1420,7 @@ function editBin(no, from) {
   const at = start('Look up / Edit', `${binField}<div id="rest"></div>
     <div id="find"><div class="field"><label for="kind">Or find bins by season or subcategory</label><select id="kind"><option value="">Choose…</option>${kindOptions(from?.kind)}</select></div>
       ${lists.labels?.length ? radios('find', 'Or by special label', lists.labels.map(l => ({ value: l.name, text: l.name })), from?.label) : ''}
-      <div class="field"><label for="place">Where?</label><select id="place"><option value="">Everywhere</option>${lists.locations.filter(l => l.active && l.code !== 'FL').map(l =>
+      <div class="field"><label for="place">Where?</label><select id="place"><option value="">Everywhere</option>${binPlaces().map(l =>
         `<option value="${esc(l.code)}"${l.code === findPlace ? ' selected' : ''}>${esc(l.name)}</option>`).join('')}</select></div><div id="found"></div></div>`);
   setBin(no);
   wireFind(at, from);
@@ -1472,7 +1474,7 @@ async function countHome() {
   if (at !== screenNo) return;
   const open = rows.filter(r => !r.finished_at), finished = () => rows.filter(r => r.finished_at);
   // Counts are for bins in storage; the floor holds loose items, so it isn't offered
-  $('#spots').innerHTML = `<div class="rows">${lists.locations.filter(l => l.active && l.code !== 'FL').map(l => {
+  $('#spots').innerHTML = `<div class="rows">${binPlaces().map(l => {
     const o = open.find(r => r.location_code === l.code);
     return `<button data-spot="${l.code}">${placeIcon(l.code)}<span><b>${esc(l.name)}</b><small>${o ? `Started ${showDate(o.counted_on)} by ${esc(o.counted_by)}` : 'Start a count'}</small>${o ? '<em class="going">In progress</em>' : ''}</span></button>`;
   }).join('')}</div>${finished().length ? foldBar('finished', 'Finished counts', 'past') : ''}`;
@@ -1587,7 +1589,7 @@ function missingBin(c, b) {
   const n = b.bin_no;
   start(`Bin ${n}`, `${binCard(b)}${radios('fate', 'What happened to it?', [{ value: 'found', text: 'Found it here' }, { value: 'Empty', text: 'Emptied' },
     { value: 'Disposed', text: 'Bin thrown out' }, { value: 'moved', text: 'Somewhere else' }], null)}
-    <div id="where" hidden>${radios('to', 'Where is it?', lists.locations.filter(l => l.active && l.code !== c.location_code).map(l => ({ value: l.code, text: l.name.replace('Offsite Storage', 'Offsite') })), null)}</div>
+    <div id="where" hidden>${radios('to', 'Where is it?', binPlaces().filter(l => l.code !== c.location_code).map(l => ({ value: l.code, text: l.name.replace('Offsite Storage', 'Offsite') })), null)}</div>
     <p class="muted">Not sure? Go back and leave it on the missing list.</p><div id="problem"></div><button class="go" id="save">Save</button>`);
   setBack(() => countReview(c));
   document.querySelectorAll('input[name=fate]').forEach(r => { r.onchange = () => { $('#where').hidden = picked('fate') !== 'moved'; }; });
@@ -1641,7 +1643,7 @@ const what = b => `${b.first_out ? '⭐ ' : ''}${esc(b.subcategory)}${b.labels?.
 async function report(kind, sub = null) {
   const title = sub ? sub.name : REPORTS[kind][0];
   const at = start(sub ? 'Oldest first' : title, `<div class="noprint">${kind === 'summary' || sub ? '' : `<div class="field"><label for="where">Location</label><select id="where"><option value="">All locations</option>${
-    lists.locations.map(l => `<option value="${l.code}">${esc(l.name)}</option>`).join('')}</select></div>`}<button class="go" id="print" disabled>Print</button></div><div id="paper"><p class="muted">Loading…</p></div>`);
+    binPlaces().map(l => `<option value="${l.code}">${esc(l.name)}</option>`).join('')}</select></div>`}<button class="go" id="print" disabled>Print</button></div><div id="paper"><p class="muted">Loading…</p></div>`);
   setBack(sub ? () => report('summary') : reportsHome);
   let bins;
   try { bins = await api.read('bins_now', 'status=neq.Disposed&order=bin_no'); }
