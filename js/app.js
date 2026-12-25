@@ -1,5 +1,5 @@
-import { supabaseApi } from './api.js?v=45';   // raise v here, on the next line and in index.html with every update
-import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=45';
+import { supabaseApi } from './api.js?v=46';   // raise v here, on the next line and in index.html with every update
+import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=46';
 
 const cfg = window.BSM_CONFIG;
 const $ = (s, el = document) => el.querySelector(s);
@@ -1402,7 +1402,7 @@ async function openRequest(id) {
           return;
         }
         if (storage.has(b.location_code) !== toStore) {   // the app is wrong about the place
-          box.innerHTML = `<p class="note warn">The app already has bin ${n} in ${esc(b.location || 'no location')}. Check the number.</p>${button('haveit', `I have bin ${n} with me: add it`)}`;
+          box.innerHTML = `<p class="note warn">The app already has bin ${n} in ${esc(b.location || 'no location')}${b.status === 'Empty' ? ', and shows it as empty' : ''}. Check the number.</p>${button('haveit', `I have bin ${n} with me: add it`)}`;
           $('#haveit').onclick = () => aside(n, b);
           return;
         }
@@ -1860,9 +1860,10 @@ function emptyBin(no, note = '') {
     }
     if (b.status === 'Disposed') { rest.innerHTML = `${binCard(b)}${canReturn() ? button('toNew', 'This bin is in use') : ''}`; if (canReturn()) $('#toNew').onclick = () => newBin(n); return; }
     const empty = b.status === 'Empty';
-    rest.innerHTML = `${binCard(b)}${radios('status', 'What happened?', [...(empty ? [] : [{ value: 'Empty', text: 'Emptied' }]), { value: 'Disposed', text: 'Bin thrown out' }], empty ? null : 'Empty')}
+    rest.innerHTML = `${binCard(b)}${strayEmpty(b) ? button('toBack', 'It is in the Back Room') : ''}${radios('status', 'What happened?', [...(empty ? [] : [{ value: 'Empty', text: 'Emptied' }]), { value: 'Disposed', text: 'Bin thrown out' }], empty ? null : 'Empty')}${!empty && lists.setup >= 15 && b.location_code !== 'BR' ? '<p class="muted" id="goes">An empty bin goes to the Back Room.</p>' : ''}
       ${dateField('Date')}<div id="problem"></div><button class="go danger" id="save">Save</button>`;
     const name = () => { $('#save').textContent = picked('status') === 'Disposed' ? `Mark bin ${n} thrown out` : `Mark bin ${n} empty`; };
+    if (strayEmpty(b)) $('#toBack').onclick = ev => toBackRoom([n], ev.currentTarget, () => emptyBin(n));
     if (empty) $('input[name=status]').checked = true;
     document.querySelectorAll('input[name=status]').forEach(r => { r.onchange = name; }); name();
     $('#save').onclick = ev => busy(ev.currentTarget, async () => {
@@ -1885,6 +1886,15 @@ const nextNumber = (all, out) => {
     out.length ? ` You can also reuse the number of a bin that was thrown out: <b>${out.join(', ')}</b>.` : ''}`;
 };
 const stackLink = () => canStack() ? `<div id="stacklink">${button('toStack', 'Enter a stack of empty bins')}</div>` : '';
+// Empty bins are kept in the Back Room (owner). For ones the app has somewhere else: set them right in one tap.
+const strayEmpty = b => canStack() && b?.status === 'Empty' && b.location_code !== 'BR';
+const toBackRoom = (list, el, then) => {
+  if (list.length > 1 && !confirm(`Put these ${list.length} empty bins in the Back Room? ${list.join(', ')}`)) return;
+  busy(el, async () => {
+    const a = await api.run('empty_stack', { p_location: 'BR', p_bins: list.map(bin => ({ bin, packed_on: null })) });
+    toast(a.changed.length ? `Bin ${a.changed.join(', ')} was just filled, so it stays as it is` : `${list.length === 1 ? `Bin ${list[0]}` : plural(list.length, 'empty bin')} put in the Back Room`); then();
+  });
+};
 function wireStackLink() {
   if (!canStack()) return;
   const show = () => { $('#stacklink').hidden = $('#bin').value.length === 3; };
@@ -2022,8 +2032,9 @@ function editBin(no, from) {
     const rest = $('#rest');
     if (!b) { rest.innerHTML = `<p class="note warn">Bin ${n} is not in the app yet.</p>${button('toNew', `Add bin ${n}`)}`; $('#toNew').onclick = () => newBin(n); return; }
     rest.innerHTML = binCard(b) + (b.status === 'Active' ? button('toMove', 'Move') + button('toEmpty', 'Empty') + button('change', 'Fix details')
-      : b.status === 'Empty' ? button('toNew', 'Fill this bin') + button('toMove', 'Move') : canReturn() ? button('toNew', 'This bin is in use') : '');
+      : b.status === 'Empty' ? (strayEmpty(b) ? button('toBack', 'It is in the Back Room') : '') + button('toNew', 'Fill this bin') + button('toMove', 'Move') : canReturn() ? button('toNew', 'This bin is in use') : '');
     const on = (id, fn) => { if ($(id)) $(id).onclick = fn; };
+    on('#toBack', ev => toBackRoom([n], ev.currentTarget, () => editBin(n, from)));
     on('#toMove', () => moveBins(n)); on('#toEmpty', () => emptyBin(n)); on('#toNew', () => newBin(n));
     on('#change', () => {
       rest.innerHTML = `<p class="muted">For fixing mistakes. If the bin really moved, use Move so the history is right.</p>${detailFields(b)}<div id="problem"></div><button class="go" id="save">Save changes</button>`;
@@ -2148,7 +2159,7 @@ function counting(c) {
       if (!confirm(`Mark bin ${n} empty? The app has it full, with ${b.subcategory}, packed ${showDate(b.packed_on)}.`)) return;
       busy(ev.currentTarget, async () => {
         await runDated('empty_bin', { p_bin_no: n, p_status: 'Empty', p_on: today() });
-        await api.run('count_bin', { p_session: c.id, p_bin_no: n, p_move_here: away }); await next(n); });
+        await api.run('count_bin', { p_session: c.id, p_bin_no: n, p_move_here: true }); await next(n); });   // it is here, wherever the app put it
     }; };
     if (state?.has(n)) {
       rest.innerHTML = `<p class="note good">Bin ${n} is already counted.</p>${b ? binCard(b) : ''}${button('differs', 'Fix its details')}${b?.status === 'Active' ? button('bare', 'It is empty') : ''}<div id="problem"></div>`;
@@ -2219,7 +2230,7 @@ function missingBin(c, b) {
     if (fate === 'found') await api.run('count_bin', { p_session: c.id, p_bin_no: n, p_move_here: false });
     else if (fate === 'moved') await api.run('move_bin', { p_bin_no: n, p_to: to, p_on: today() });
     else await api.run('empty_bin', { p_bin_no: n, p_status: fate, p_on: today() });
-    toast(fate === 'Empty' ? `Bin ${n} is empty now. Count it when you find it` : `Bin ${n} saved`); countReview(c);
+    toast(fate === 'Empty' ? (c.location_code === 'BR' || lists.setup < 15 ? `Bin ${n} is empty now. Count it when you find it` : `Bin ${n} is empty now, in the Back Room`) : `Bin ${n} saved`); countReview(c);
   });
 }
 
@@ -2313,7 +2324,7 @@ async function report(kind, sub = null) {
       const list = here(l, kind === 'onhand' ? full : kind === 'empties' ? empty : bins);
       if (!list.length) continue;
       if (kind === 'empties') {
-        parts.push(`<h2>${esc(l.name)} <small>${plural(list.length, 'bin')}</small></h2><div class="ticks">${list.map(b => `<button type="button" data-seen="${esc(b.bin_no)}" aria-pressed="${ticked.has(b.bin_no)}"><i class="tick"></i><b>${esc(b.bin_no)}</b></button>`).join('')}</div>`);
+        parts.push(`<h2>${esc(l.name)} <small>${plural(list.length, 'bin')}</small></h2><div class="ticks">${list.map(b => `<button type="button" data-seen="${esc(b.bin_no)}" aria-pressed="${ticked.has(b.bin_no)}"><i class="tick"></i><b>${esc(b.bin_no)}</b></button>`).join('')}</div>${l.code === 'BR' || !canStack() ? '' : `<div class="noprint stray"><p>Empty bins are normally kept in the Back Room. If these are there, correct it here.</p><button type="button" class="plain" data-back="${esc(l.code || '')}"></button></div>`}`);
         continue;
       }
       const order = id => lists.subcategories.findIndex(s => s.id === id);
@@ -2329,7 +2340,12 @@ async function report(kind, sub = null) {
     $('#paper').innerHTML = `<div class="papertop">${LOGO}<h1>${title}</h1><p>Style Encore Chesapeake · ${showDate(today())} · ${plural(where ? counted.filter(b => b.location_code === where).length : counted.length, kind === 'empties' ? 'empty bin' : 'full bin')}${
       cfg.env === 'live' ? '' : ' · TEST DATA'}</p></div>${parts.join('') || '<p class="muted">No bins to show.</p>'}`;
     $('#print').disabled = !parts.length;
-    const left = () => { if ($('#left')) $('#left').textContent = `Tap each bin you find. Not found yet: ${[...document.querySelectorAll('[data-seen]')].filter(x => x.getAttribute('aria-pressed') !== 'true').length}`; };
+    const left = () => { if ($('#left')) $('#left').textContent = `Tap each bin you find. Not found yet: ${[...document.querySelectorAll('[data-seen]')].filter(x => x.getAttribute('aria-pressed') !== 'true').length}`;
+      document.querySelectorAll('[data-back]').forEach(x => {   // the ticked ones, or all of them when none is ticked
+        const all = empty.filter(b => (b.location_code || '') === x.dataset.back).map(b => b.bin_no), some = all.filter(n => ticked.has(n)), list = some.length ? some : all;
+        x.textContent = `Put ${some.length ? `the ${some.length} ticked` : all.length === 1 ? 'it' : `all ${all.length}`} in the Back Room`;
+        x.onclick = () => toBackRoom(list, x, () => report('empties'));
+      }); };
     document.querySelectorAll('[data-seen]').forEach(x => { x.onclick = () => {
       const n = x.dataset.seen; if (!ticked.delete(n)) ticked.add(n);
       x.setAttribute('aria-pressed', ticked.has(n)); store(TICKS, { on: today(), bins: [...ticked] }); left();
