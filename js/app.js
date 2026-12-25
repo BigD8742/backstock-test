@@ -1,5 +1,5 @@
-import { supabaseApi } from './api.js?v=37';   // raise v here, on the next line and in index.html with every update
-import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=37';
+import { supabaseApi } from './api.js?v=38';   // raise v here, on the next line and in index.html with every update
+import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=38';
 
 const cfg = window.BSM_CONFIG;
 const $ = (s, el = document) => el.querySelector(s);
@@ -185,12 +185,14 @@ const hasReader = () => api.read('scan_pages_now', 'limit=1').then(() => true, e
 const hasRequests = () => api.read('bin_requests_now', 'limit=1').then(() => true, e => { if (e.status === 404) return false; throw e; });
 // false until the database has setup file 0010
 const hasRuns = () => api.read('storage_runs', 'limit=1').then(() => true, e => { if (e.status === 404) return false; throw e; });
+// The newest setup file this database has, from file 0011 on; 0 before that
+const setupNow = () => api.read('setup_now', 'limit=1').then(r => r[0]?.version ?? 0, e => { if (e.status === 404) return 0; throw e; });
 async function getReady() {
   const [person] = await api.read('staff', `user_id=eq.${api.userId()}`);
   if (!person || !person.active) return null;
-  const [locations, colors, subcategories, labels, sheets, requests, reader, runs] = await Promise.all([
-    api.read('locations', 'order=sort'), api.read('label_colors', 'order=sort'), readSubs(), readLabels(), hasSheets(), hasRequests(), hasReader(), hasRuns()]);
-  return { me: person, lists: { locations, colors, subcategories, labels, sheets, requests, reader, runs } };
+  const [locations, colors, subcategories, labels, sheets, requests, reader, runs, setup] = await Promise.all([
+    api.read('locations', 'order=sort'), api.read('label_colors', 'order=sort'), readSubs(), readLabels(), hasSheets(), hasRequests(), hasReader(), hasRuns(), setupNow()]);
+  return { me: person, lists: { locations, colors, subcategories, labels, sheets, requests, reader, runs, setup } };
 }
 // With an unfinished storage run on this phone, the app opens without a signal too, straight to that run
 async function enter() {
@@ -406,16 +408,32 @@ function newBin(no) {
       if ($('#refill')) $('#refill').onclick = () => fillForm(n, `Bin ${n} held ${b.subcategory}. Enter what is in it now. The app records the emptying too.`, 'refill_bin');
       return;
     }
-    if (b?.status === 'Disposed') { rest.innerHTML = `<p class="note bad">Bin ${n} was thrown out. Use a different number.</p>`; return; }
+    if (b?.status === 'Disposed') {
+      rest.innerHTML = `<p class="note warn">The app says bin ${n} was thrown out. Check the number.</p>${canReturn() ? button('back2use', `Number is right, bin ${n} is in use`) : ''}`;
+      if (canReturn()) $('#back2use').onclick = () => fillForm(n, 'Copy what is written on the bin.', 'fill_bin', true);
+      return;
+    }
     fillForm(n, b ? 'This bin is empty and ready to fill.' : 'This number is new to the app.', 'fill_bin');
   });
 }
-function fillForm(n, intro, action) {
+// From setup file 0011 on, the label wins: a bin marked thrown out can be used again, and an older label date is accepted.
+// An older date can also be a typing mistake, so it is asked first.
+const canReturn = () => lists.setup >= 11;
+async function askOlder(n, date) {
+  if (!canReturn()) return;   // the database still refuses it, and says why
+  const [last] = await api.read('recent_changes', `bin_no=eq.${n}&kind=neq.edited&order=happened_on.desc&limit=1`);
+  if (last?.happened_on > date && !confirm(`The app has a newer change to bin ${n}, on ${showDate(last.happened_on)}. Is ${showDate(date)} really the date on the label?`))
+    throw new Error('Not saved. Check the date.');
+}
+function fillForm(n, intro, action, fromLabel = false, after = newBin) {
   $('#rest').innerHTML = `<p class="muted">${esc(intro)}</p>${detailFields({ location_code: 'BR' })}<div id="problem"></div><button class="go" id="save">Save bin ${n}</button>`;
   wireDetails();
+  if (fromLabel) $('#date').value = '';   // the date on the label, not today
   $('#save').onclick = ev => busy(ev.currentTarget, async () => {
-    await api.run(action, details(n));
-    toast(`Bin ${n} saved`); newBin();
+    const d = details(n);
+    await askOlder(n, d.p_packed_on);
+    await api.run(action, d);
+    toast(`Bin ${n} saved`); after();
   });
 }
 
@@ -821,11 +839,12 @@ function checkSheet(lines, facts) {
     const key = [v.action, v.date, { filled: sub?.name, moved: siteName(v.location) }[v.action] || ''].join('|');
     if (!r.ask) {
       if (s.done.has(key) || (v.action === 'filled' && s.status === 'Active' && s.sub === sub.id && s.packed === v.date)) { r.out = 'Already entered'; continue; }
-      if (s.status === 'Disposed') ask(`The app says bin ${v.bin} was thrown out. Is the number right?`, leave('Number is right, leave this out'));
+      if (s.status === 'Disposed' && !v.ok.includes('back')) ask(`The app says bin ${v.bin} was thrown out. Is the number right?`,
+        ...(v.action === 'filled' && canReturn() ? [allow('Yes, the bin is in use', 'back')] : []), leave('Number is right, leave this out'));
       const older = s.latest > v.date, past = older && v.ok.includes('history');
       if (past) { r.notes.push('Goes in the history only. The bin stays as the app shows it now.'); s.done.add(key); continue; }
       if (older && !v.ok.includes('late')) {
-        const empty = s.status === 'Empty', did = { filled: 'filled', emptied: 'emptied', moved: 'moved' }[v.action];
+        const empty = s.status !== 'Active', did = { filled: 'filled', emptied: 'emptied', moved: 'moved' }[v.action];
         ask(`This line is older than the app's last change to bin ${v.bin}, on ${showDate(s.latest)}. The app shows it ${empty ? 'empty' : `full, with ${was}`} now. What is right?`,
           allow(v.action === 'filled' && empty ? 'It was filled, then emptied' : `It was ${did} then, but the app is right now`, 'history'),
           allow({ filled: `It is full now, with ${sub?.name}`, emptied: 'It is empty now', moved: `It is in ${siteName(v.location)} now` }[v.action], 'late'),
@@ -851,7 +870,7 @@ function checkSheet(lines, facts) {
             { text: sub.name, right: { sub, from: s.from, bin: v.bin } });
       }
     }
-    if (s.status === 'Disposed') continue;
+    if (s.status === 'Disposed' && !v.ok.includes('back')) continue;
     // what the bin looks like after this line, for the lines that follow
     if (v.action === 'filled') Object.assign(s, { status: 'Active', sub: sub?.id, packed: v.date, place: v.location, from: r });
     else if (v.action === 'emptied') { if (s.status || v.ok.includes('new')) s.status = 'Empty'; }
@@ -1072,7 +1091,7 @@ async function practicePage() {
 // Staff check each bin against its label while moving, so a bin can be fixed (or added) without losing the list.
 // The list is kept on the phone for the rest of the day, so closing the app or leaving this screen doesn't lose it.
 function moveBins(no, note = '') {
-  const KEEP = `bsm-move-${cfg.env}-${me.id}`, kept = stored(KEEP), list = new Map(kept?.on === today() ? kept.bins.map(b => [b.bin_no, { bin: b }]) : []), late = [];
+  const KEEP = `bsm-move-${cfg.env}-${me.id}`, kept = stored(KEEP), list = new Map(kept?.on === today() ? kept.bins.map(b => [b.bin_no, { bin: b }]) : []), late = [], there = [];
   let fixing = false;
   start('Move bins', `${note}${binField}
     <p class="muted">Type each bin number. Check what the app shows against the label, and tap <b>Fix</b> if something is wrong.</p><div id="problem"></div>
@@ -1121,6 +1140,7 @@ function moveBins(no, note = '') {
     };
     $('#save').onclick = ev => busy(ev.currentTarget, async () => {
       const d = details(n, b || {}, b?.location_code || picked('loc'));
+      if (b && (!full || $('#again')?.checked)) await askOlder(n, d.p_packed_on);
       await api.run(!full ? 'fill_bin' : $('#again')?.checked ? 'refill_bin' : 'edit_bin', d);
       toast(`Bin ${n} saved`);
       if (at !== screenNo) return;
@@ -1144,7 +1164,11 @@ function moveBins(no, note = '') {
         $('#addNew').onclick = () => fix(n, null);
         return;
       }
-      if (b.status === 'Disposed') return showProblem(new Error(`Bin ${n} was thrown out.`));
+      if (b.status === 'Disposed') {
+        $('#problem').innerHTML = `<p class="note warn">The app says bin ${n} was thrown out. Check the number.</p>${canReturn() ? button('addNew', `Number is right, bin ${n} is in use`) : ''}`;
+        if (canReturn()) $('#addNew').onclick = () => fix(n, b);
+        return;
+      }
       list.set(n, { bin: b }); draw();
     } catch (e) { if ((at === screenNo && !fixing) || e.signedOut) showProblem(e); }
   };
@@ -1172,11 +1196,14 @@ function moveBins(no, note = '') {
       let moved = 0;
       for (const [n, x] of [...list]) {
         try { const used = await runDated('move_bin', { p_bin_no: n, p_to: to, p_on: on }); if (used) late.push([n, used]); list.delete(n); moved++; }
-        catch (e) { if (e.signedOut || e.offline) { if (at === screenNo) draw(); throw e; } x.failed = e.message; }
+        catch (e) {
+          if (e.signedOut || e.offline) { if (at === screenNo) draw(); throw e; }
+          if (/is already in /.test(e.message)) { there.push(n); list.delete(n); } else x.failed = e.message;   // the app is right already
+        }
         if (at !== screenNo) return;
       }
       if (moved) toast(`${moved} bin${moved === 1 ? '' : 's'} moved`);
-      if (!list.size) { store(KEEP, null); return moveBins(null, lateNote('Moved', late)); }
+      if (!list.size) { store(KEEP, null); return moveBins(null, lateNote('Moved', late) + (there.length ? `<p class="note good" role="status">The app already had ${there.length === 1 ? 'this bin' : 'these bins'} there, so nothing changed: ${there.map(esc).join(', ')}.</p>` : '')); }
       throw new Error(`${moved} moved, ${list.size} not moved. See the reason under each bin.`);
     });
     if (at === screenNo) draw();
@@ -1334,7 +1361,9 @@ async function openRequest(id) {
       if (newer !== !!$('#again')) $('#refilled').innerHTML = newer ? '<label class="check"><input type="checkbox" id="again"> The bin was emptied and refilled</label>' : '';
     };
     $('#save').onclick = ev => busy(ev.currentTarget, async () => {
-      await api.run(!isFull ? 'fill_bin' : $('#again')?.checked ? 'refill_bin' : 'edit_bin', details(n, b || {}, place || picked('loc')));
+      const d = details(n, b || {}, place || picked('loc'));
+      if (b && (!isFull || $('#again')?.checked)) await askOlder(n, d.p_packed_on);
+      await api.run(!isFull ? 'fill_bin' : $('#again')?.checked ? 'refill_bin' : 'edit_bin', d);
       let now = null;
       try { now = await findBin(n); } catch (e) { if (e.signedOut) throw e; }
       if (at !== screenNo) return;
@@ -1361,7 +1390,11 @@ async function openRequest(id) {
           $('#addNew').onclick = () => aside(n, null);
           return;
         }
-        if (b.status === 'Disposed') throw new Error(`Bin ${n} was thrown out.`);
+        if (b.status === 'Disposed') {
+          box.innerHTML = `<p class="note warn">The app says bin ${n} was thrown out. Check the number.</p>${canReturn() ? button('addNew', `Number is right, bin ${n} is in use`) : ''}`;
+          if (canReturn()) $('#addNew').onclick = () => aside(n, b);
+          return;
+        }
         if (storage.has(b.location_code) !== toStore) {   // the app is wrong about the place
           box.innerHTML = `<p class="note warn">The app already has bin ${n} in ${esc(b.location || 'no location')}. Check the number.</p>${button('haveit', `I have bin ${n} with me: add it`)}`;
           $('#haveit').onclick = () => aside(n, b);
@@ -1557,14 +1590,14 @@ function wireRunAdd(after) {
     ev.target.value = '';
     const b = runBin(n), no = text => { box.innerHTML = problem(text); };
     if (run.picks[n]) return no(`Bin ${n} is already on your list.`);
-    if (b?.status === 'Disposed') return no(`The app shows bin ${n} as thrown out.`);
+    if (b?.status === 'Disposed' && !canReturn()) return no(`The app shows bin ${n} as thrown out.`);
     if (b?.location_code === run.to && b.status === 'Active') {   // the app is wrong about the place: the person has the bin with them
       box.innerHTML = `<p class="note warn">The app already has bin ${n} in ${esc(b.location)}: ${esc(b.subcategory)}, packed ${showDate(b.packed_on)}. Check the number.</p>${button('haveit', `I have bin ${n} with me: add it`)}`;
       $('#haveit').onclick = () => runFix(n, after);
       return;
     }
     if (!b || b.status !== 'Active') {
-      box.innerHTML = `<p class="note warn">${b?.status === 'Empty' ? `The app shows bin ${n} as empty.` : `Bin ${n} wasn't in the app when this list was loaded.`} Check the number.</p>${button('addNew', `Number is right, ${b?.status === 'Empty' ? 'fill in' : 'add'} bin ${n}`)}`;
+      box.innerHTML = `<p class="note warn">${b?.status === 'Empty' ? `The app shows bin ${n} as empty.` : b?.status === 'Disposed' ? `The app says bin ${n} was thrown out.` : `Bin ${n} wasn't in the app when this list was loaded.`} Check the number.</p>${button('addNew', `Number is right, ${b ? 'fill in' : 'add'} bin ${n}`)}`;
       $('#addNew').onclick = () => runFix(n, after);
       return;
     }
@@ -1619,9 +1652,9 @@ function runChoose(y = 0, note = '') {
     groups.sort((a, b) => toStore ? late(a) - late(b) || a.there - b.there || b.bins.length - a.bins.length : (b.season === off) - (a.season === off) || b.bins.length - a.bins.length || a.name.localeCompare(b.name));
     let head = '';
     $('#groups').innerHTML = groups.length ? groups.map(g => {
-      const isOff = g.season === off, title = toStore ? (late(g) ? 'Out of season and other' : 'In season, fewest in the Back Room first') : isOff ? `Out of season: ${off}` : 'Everything else, most bins first';
+      const isOff = g.season === off, title = toStore ? (late(g) ? 'Out of season and other' : 'In season, fewest in the Back Room first') : isOff ? `Out of season: ${off}` : 'Everything else, most bins first', mine = g.bins.filter(b => run.picks[b.bin_no]).length;
       const h = title === head ? '' : `<h2>${head = title}</h2>`, open = runOpen.has(`g${g.id}`);
-      return `${h}<button type="button" class="fold kind" data-group="${g.id}" aria-expanded="${open}"><b>${esc(g.name)}<small>${esc(run.from ? shortPlace(run.from) : 'Storage')}: ${g.bins.length} · ${esc(shortPlace(run.to))}: ${g.there}</small></b><span>${open ? '▴' : '▾'}</span></button>${open ? some(`g${g.id}`, g.bins, null, 10) : ''}`;
+      return `${h}<button type="button" class="fold kind" data-group="${g.id}" aria-expanded="${open}"><b>${esc(g.name)}<small>${esc(run.from ? shortPlace(run.from) : 'Storage')}: ${g.bins.length} · ${esc(shortPlace(run.to))}: ${g.there}</small><small data-mine="${g.id}">${mine ? `${mine} chosen` : ''}</small></b><span>${open ? '▴' : '▾'}</span></button>${open ? some(`g${g.id}`, g.bins, null, 10) : ''}`;
     }).join('') : `<p class="note warn">The app shows no full bins ${run.from ? `at ${esc(placeName(run.from))}` : 'in storage'}. You can still type bin numbers.</p>`;
     document.querySelectorAll('[data-tick]').forEach(c => { c.onchange = () => {
       const n = c.dataset.tick;
@@ -1629,6 +1662,7 @@ function runChoose(y = 0, note = '') {
       else if (run.picks[n]?.fix && !confirm(`Take bin ${n} off the list? Your correction is lost.`)) { c.checked = true; return; }
       else delete run.picks[n];
       document.querySelectorAll(`[data-tick="${n}"]`).forEach(x => { x.checked = c.checked; });
+      document.querySelectorAll('[data-mine]').forEach(el => { const m = groups.find(g => `${g.id}` === el.dataset.mine).bins.filter(b => run.picks[b.bin_no]).length; el.textContent = m ? `${m} chosen` : ''; });
       keepRun(); bar();
     }; });
     document.querySelectorAll('[data-gone]').forEach(b => { b.onclick = () => runGone(b.dataset.gone, scrollY); });
@@ -1812,8 +1846,12 @@ function emptyBin(no, note = '') {
   setBin(no);
   watchBin((b, n) => {
     const rest = $('#rest');
-    if (!b) { rest.innerHTML = `<p class="note warn">Bin ${n} is not in the app yet.</p>`; return; }
-    if (b.status === 'Disposed') { rest.innerHTML = binCard(b); return; }
+    if (!b) {
+      rest.innerHTML = `<p class="note warn">Bin ${n} is not in the app yet. Check the number.</p>${button('addNew', `Number is right, add bin ${n}`)}`;
+      $('#addNew').onclick = () => fillForm(n, 'Copy what was written on the bin. After saving, you can mark it empty.', 'fill_bin', true, () => emptyBin(n));
+      return;
+    }
+    if (b.status === 'Disposed') { rest.innerHTML = `${binCard(b)}${canReturn() ? button('toNew', 'This bin is in use') : ''}`; if (canReturn()) $('#toNew').onclick = () => newBin(n); return; }
     const empty = b.status === 'Empty';
     rest.innerHTML = `${binCard(b)}${radios('status', 'What happened?', [...(empty ? [] : [{ value: 'Empty', text: 'Emptied' }]), { value: 'Disposed', text: 'Bin thrown out' }], empty ? null : 'Empty')}
       ${dateField('Date')}<div id="problem"></div><button class="go danger" id="save">Save</button>`;
@@ -1877,7 +1915,7 @@ function editBin(no, from) {
     const rest = $('#rest');
     if (!b) { rest.innerHTML = `<p class="note warn">Bin ${n} is not in the app yet.</p>${button('toNew', `Add bin ${n}`)}`; $('#toNew').onclick = () => newBin(n); return; }
     rest.innerHTML = binCard(b) + (b.status === 'Active' ? button('toMove', 'Move') + button('toEmpty', 'Empty') + button('change', 'Fix details')
-      : b.status === 'Empty' ? button('toNew', 'Fill this bin') + button('toMove', 'Move') : '');
+      : b.status === 'Empty' ? button('toNew', 'Fill this bin') + button('toMove', 'Move') : canReturn() ? button('toNew', 'This bin is in use') : '');
     const on = (id, fn) => { if ($(id)) $(id).onclick = fn; };
     on('#toMove', () => moveBins(n)); on('#toEmpty', () => emptyBin(n)); on('#toNew', () => newBin(n));
     on('#change', () => {
@@ -1981,6 +2019,7 @@ function counting(c) {
   const form = (n, b, intro) => {
     $('#rest').innerHTML = `<p class="muted">${esc(intro)}</p>${detailFields(b, false)}<div id="problem"></div><button class="go" id="save">Save and count bin ${n}</button>`;
     wireDetails();
+    if (!b.packed_on) $('#date').value = '';   // the date on the label, not today
     $('#save').onclick = ev => busy(ev.currentTarget, async () => {
       const { p_location, p_item_count, ...d } = details(n, b, c.location_code);
       await api.run('count_found', { ...d, p_session: c.id }); await next(n);
@@ -1988,11 +2027,15 @@ function counting(c) {
   };
   watchBin((b, n) => {
     const rest = $('#rest');
-    if (state?.has(n)) { rest.innerHTML = `<p class="note warn">Bin ${n} is already counted.</p>`; return; }
+    const LABEL = 'Copy what is written on the bin, including its date.';
+    if (state?.has(n)) {
+      rest.innerHTML = `<p class="note good">Bin ${n} is already counted.</p>${b ? binCard(b) : ''}${button('differs', 'Fix its details')}`;
+      $('#differs').onclick = () => form(n, b?.status === 'Active' ? b : {}, LABEL);
+      return;
+    }
     const away = b && b.location_code !== c.location_code;
     const count = (id, text, cls) => { $(id).textContent = text; $(id).className = cls; $(id).onclick = ev => busy(ev.currentTarget, async () => {
       await api.run('count_bin', { p_session: c.id, p_bin_no: n, p_move_here: away }); await next(n); }); };
-    const LABEL = 'Copy what is written on the bin, including its date.';
     if (!b || b.status === 'Disposed') {
       rest.innerHTML = `<p class="note warn">${b ? `The app says bin ${n} was thrown out.` : `Bin ${n} is not in the app yet.`} Check the number.</p>${button('differs', `Number is right, add bin ${n}`)}`;
       $('#differs').onclick = () => form(n, {}, LABEL);
