@@ -1,5 +1,5 @@
-import { supabaseApi } from './api.js?v=39';   // raise v here, on the next line and in index.html with every update
-import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=39';
+import { supabaseApi } from './api.js?v=40';   // raise v here, on the next line and in index.html with every update
+import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=40';
 
 const cfg = window.BSM_CONFIG;
 const $ = (s, el = document) => el.querySelector(s);
@@ -2003,7 +2003,7 @@ async function countState(c) {
 }
 
 function counting(c) {
-  const at = start('Count', `${banner(c.location_code)}
+  const at = start('Count', `${banner(c.location_code)}${c.location_code === 'BR' ? '<p class="muted">Count bins with a top on. Skip the empty stack and the bins used for sorting.</p>' : ''}
     ${binField}<div id="rest"></div><div id="counted"></div>${button('review', 'See what is missing')}`);
   setBack(countHome);
   $('#review').onclick = () => countReview(c);
@@ -2034,12 +2034,20 @@ function counting(c) {
   watchBin((b, n) => {
     const rest = $('#rest');
     const LABEL = 'Copy what is written on the bin, including its date.';
+    // The app has it full, but it was emptied to the floor and nobody logged it
+    const away = b && b.location_code !== c.location_code;
+    const emptied = () => { if ($('#bare')) $('#bare').onclick = ev => {
+      if (!confirm(`Mark bin ${n} empty? The app has it full, with ${b.subcategory}, packed ${showDate(b.packed_on)}.`)) return;
+      busy(ev.currentTarget, async () => {
+        await runDated('empty_bin', { p_bin_no: n, p_status: 'Empty', p_on: today() });
+        await api.run('count_bin', { p_session: c.id, p_bin_no: n, p_move_here: away }); await next(n); });
+    }; };
     if (state?.has(n)) {
-      rest.innerHTML = `<p class="note good">Bin ${n} is already counted.</p>${b ? binCard(b) : ''}${button('differs', 'Fix its details')}`;
+      rest.innerHTML = `<p class="note good">Bin ${n} is already counted.</p>${b ? binCard(b) : ''}${button('differs', 'Fix its details')}${b?.status === 'Active' ? button('bare', 'It is empty') : ''}<div id="problem"></div>`;
+      emptied();
       $('#differs').onclick = () => form(n, b?.status === 'Active' ? b : {}, LABEL);
       return;
     }
-    const away = b && b.location_code !== c.location_code;
     const count = (id, text, cls) => { $(id).textContent = text; $(id).className = cls; $(id).onclick = ev => busy(ev.currentTarget, async () => {
       await api.run('count_bin', { p_session: c.id, p_bin_no: n, p_move_here: away }); await next(n); }); };
     if (!b || b.status === 'Disposed') {
@@ -2048,7 +2056,8 @@ function counting(c) {
       return;
     }
     rest.innerHTML = `${away ? `<p class="note warn">The app has bin ${n} in ${esc(b.location || 'no location')}, not here. Check the number.</p>` : ''}${b.status === 'Empty' ? shownNote(b) : ''}${binCard(b)}
-      ${b.status === 'Active' ? '<p>Does the bin say the same?</p>' : '<p>Is it empty?</p>'}<div id="problem"></div>${button('same', '')}${button('differs', b.status === 'Active' ? 'No, something is different' : 'No, it has items in it')}`;
+      ${b.status === 'Active' ? '<p>Does the bin say the same?</p>' : '<p>Is it empty?</p>'}<div id="problem"></div>${button('same', '')}${button('differs', b.status === 'Active' ? 'No, something is different' : 'No, it has items in it')}${b.status === 'Active' ? button('bare', 'It is empty') : ''}`;
+    emptied();
     count('#same', b.status === 'Active' ? (away ? 'Yes, move it here and count it' : 'Yes, count it') : (away ? 'It is empty, move it here' : 'It is empty, count it'), 'go');
     $('#differs').onclick = () => form(n, b.status === 'Active' ? b : {}, LABEL);
   });
