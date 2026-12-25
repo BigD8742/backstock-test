@@ -1,5 +1,5 @@
-import { supabaseApi } from './api.js?v=43';   // raise v here, on the next line and in index.html with every update
-import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=43';
+import { supabaseApi } from './api.js?v=44';   // raise v here, on the next line and in index.html with every update
+import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=44';
 
 const cfg = window.BSM_CONFIG;
 const $ = (s, el = document) => el.querySelector(s);
@@ -24,6 +24,7 @@ const ICONS = {
   home: '<path d="M4 15L16 5l12 10M7 13v14h18V13M13 27v-8h6v8"/>',
   onhand: '<path d="M5 9l11-5 11 5v14l-11 5-11-5zM5 9l11 5 11-5M16 14v14"/>',
   summary: '<path d="M5 27h22M9 27V17M16 27V6M23 27V12"/>',
+  empties: '<path d="M5 11h22l-2 16H7zM3 7h26v4H3z"/>',
   numbers: '<path d="M12 5l-3 22M23 5l-3 22M5 12h23M4 20h23"/>',
   checklist: '<path d="M5 8l2.500 2.500L12 6M5 20l2.500 2.500L12 18M17 9h10M17 21h10"/>',
   // one picture per location
@@ -2234,6 +2235,7 @@ const REPORTS = {
   onhand: ['What we have', 'Every full bin by location and subcategory, oldest first'],
   summary: ['Bins by subcategory', 'How many of each, by location and in total. Most bins first'],
   checklist: ['Bin checklist', 'Full and empty bins at each location, with a box to tick'],
+  empties: ['Empty bins', 'What the app shows as empty, by location, with a box to tick'],
   numbers: ['All bin numbers', 'Full, empty and thrown out, in one list, and the next number to use'],
 };
 function reportsHome() {
@@ -2257,6 +2259,9 @@ async function report(kind, sub = null) {
   catch (e) { if (at === screenNo || e.signedOut) showProblem(e, $('#paper')); return; }
   if (at !== screenNo) return;
   const full = bins.filter(b => b.status === 'Active' && (!sub || b.subcategory_id === sub.id));
+  const empty = bins.filter(b => b.status === 'Empty');
+  // Ticks on the Empty bins list are only a help while comparing: kept on this phone for the day, never saved to the bins
+  const TICKS = `bsm-ticks-${cfg.env}-${me.id}`, keptTicks = stored(TICKS), ticked = new Set(keptTicks?.on === today() ? keptTicks.bins : []);
   const draw = () => {
     const where = $('#where')?.value || '';
     const places = [...lists.locations, { code: null, name: 'No location' }].filter(l => !where || l.code === where);
@@ -2292,17 +2297,31 @@ async function report(kind, sub = null) {
         table(['Subcategory', 'Total', ...used.map(l => esc(l.name.replace('Offsite Storage', 'Offsite'))), 'Items', 'Oldest'], rows),
         '<p class="muted">Items are estimates. A + means some bins have no estimate yet, so the real number is higher.</p>');
     } else for (const l of places) {
-      const list = here(l, kind === 'onhand' ? full : bins);
+      const list = here(l, kind === 'onhand' ? full : kind === 'empties' ? empty : bins);
       if (!list.length) continue;
+      if (kind === 'empties') {
+        parts.push(`<h2>${esc(l.name)} <small>${plural(list.length, 'bin')}</small></h2><div class="ticks">${list.map(b => `<button type="button" data-seen="${esc(b.bin_no)}" aria-pressed="${ticked.has(b.bin_no)}"><i class="tick"></i><b>${esc(b.bin_no)}</b></button>`).join('')}</div>`);
+        continue;
+      }
       const order = id => lists.subcategories.findIndex(s => s.id === id);
       if (kind === 'onhand') list.sort((a, b) => order(a.subcategory_id) - order(b.subcategory_id) || a.packed_on.localeCompare(b.packed_on) || a.bin_no.localeCompare(b.bin_no));
       parts.push(`<h2>${esc(l.name)} <small>${plural(list.length, 'bin')}</small></h2>`, kind === 'onhand'
         ? table(['Bin', 'Subcategory', 'Packed', 'Days', 'Color'], list.map(b => [`<b>${esc(b.bin_no)}</b>`, what(b), showDate(b.packed_on), b.days_old, esc(b.label_color)]))
         : table(['Here?', 'Bin', 'Subcategory', 'Packed'], list.map(b => ['<i class="tick"></i>', `<b>${esc(b.bin_no)}</b>`, b.status === 'Active' ? what(b) : 'Empty', showDate(b.packed_on)])));
     }
-    $('#paper').innerHTML = `<div class="papertop">${LOGO}<h1>${title}</h1><p>Style Encore Chesapeake · ${showDate(today())} · ${plural(where ? full.filter(b => b.location_code === where).length : full.length, 'full bin')}${
+    if (kind === 'empties' && parts.length) parts.unshift('<p class="note good noprint" id="left" role="status"></p>');
+    if (kind === 'empties' && parts.length) parts.push(`<h2>After ticking</h2><p><b>In the stack, but not on this list:</b> type it in ${canStack() ? 'Empty stack (New bin → Enter a stack of empty bins)' : 'Empty bin'}.</p>
+      <p><b>On this list, but not in the stack:</b> look for it. If it has been filled, enter it in New bin. If it is gone for good, mark it thrown out in Empty bin.</p>`);
+    const counted = kind === 'empties' ? empty : full;
+    $('#paper').innerHTML = `<div class="papertop">${LOGO}<h1>${title}</h1><p>Style Encore Chesapeake · ${showDate(today())} · ${plural(where ? counted.filter(b => b.location_code === where).length : counted.length, kind === 'empties' ? 'empty bin' : 'full bin')}${
       cfg.env === 'live' ? '' : ' · TEST DATA'}</p></div>${parts.join('') || '<p class="muted">No bins to show.</p>'}`;
     $('#print').disabled = !parts.length;
+    const left = () => { if ($('#left')) $('#left').textContent = `Tap each bin you find. Not found yet: ${[...document.querySelectorAll('[data-seen]')].filter(x => x.getAttribute('aria-pressed') !== 'true').length}`; };
+    document.querySelectorAll('[data-seen]').forEach(x => { x.onclick = () => {
+      const n = x.dataset.seen; if (!ticked.delete(n)) ticked.add(n);
+      x.setAttribute('aria-pressed', ticked.has(n)); store(TICKS, { on: today(), bins: [...ticked] }); left();
+    }; });
+    left();
     document.querySelectorAll('.inrow').forEach(b => { b.onclick = () => report('onhand', lists.subcategories.find(s => String(s.id) === b.dataset.sub)); });
   };
   if ($('#where')) $('#where').onchange = draw;
