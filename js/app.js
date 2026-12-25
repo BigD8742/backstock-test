@@ -1,5 +1,5 @@
-import { supabaseApi } from './api.js?v=36';   // raise v here, on the next line and in index.html with every update
-import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=36';
+import { supabaseApi } from './api.js?v=37';   // raise v here, on the next line and in index.html with every update
+import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=37';
 
 const cfg = window.BSM_CONFIG;
 const $ = (s, el = document) => el.querySelector(s);
@@ -1310,12 +1310,12 @@ async function openRequest(id) {
   document.querySelectorAll('input[name=from]').forEach(x => { x.onchange = draw; });
   // Sets the request aside to fix a bin, or add one the app doesn't have, then brings the request back just as it was
   const aside = (n, b) => {
-    const isFull = b?.status === 'Active';
+    const isFull = b?.status === 'Active', wrong = b && storage.has(b.location_code) !== toStore, place = !wrong && b?.location_code;
     const held = document.createDocumentFragment(), title = $('#top h1').textContent;
     held.append(...main.childNodes);
     header(`${isFull ? 'Fix' : b ? 'Fill' : 'Add'} bin ${n}`, true);
     main.innerHTML = `<div id="rest"><p class="muted">Copy what is written on the bin. You go back to the request after saving.</p>${detailFields(b || {}, false)}<div id="refilled"></div>
-      ${b?.location_code ? '' : radios('loc', 'Where was it before this move?', binPlaces().filter(l => l.is_storage === toStore).map(l => ({ value: l.code, text: short(l.name) })), toStore ? null : 'BR')}
+      ${place ? '' : radios('loc', 'Where was it before this move?', binPlaces().filter(l => l.is_storage === toStore).map(l => ({ value: l.code, text: short(l.name) })), toStore ? null : 'BR')}
       <div id="problem"></div><button class="go" id="save">Save and go back to the request</button></div>`;
     scrollTo(0, 0);
     wireDetails();
@@ -1334,7 +1334,7 @@ async function openRequest(id) {
       if (newer !== !!$('#again')) $('#refilled').innerHTML = newer ? '<label class="check"><input type="checkbox" id="again"> The bin was emptied and refilled</label>' : '';
     };
     $('#save').onclick = ev => busy(ev.currentTarget, async () => {
-      await api.run(!isFull ? 'fill_bin' : $('#again')?.checked ? 'refill_bin' : 'edit_bin', details(n, b || {}, b?.location_code || picked('loc')));
+      await api.run(!isFull ? 'fill_bin' : $('#again')?.checked ? 'refill_bin' : 'edit_bin', details(n, b || {}, place || picked('loc')));
       let now = null;
       try { now = await findBin(n); } catch (e) { if (e.signedOut) throw e; }
       if (at !== screenNo) return;
@@ -1362,7 +1362,11 @@ async function openRequest(id) {
           return;
         }
         if (b.status === 'Disposed') throw new Error(`Bin ${n} was thrown out.`);
-        if (storage.has(b.location_code) !== toStore) throw new Error(`The app already has bin ${n} in ${b.location || 'no location'}.`);
+        if (storage.has(b.location_code) !== toStore) {   // the app is wrong about the place
+          box.innerHTML = `<p class="note warn">The app already has bin ${n} in ${esc(b.location || 'no location')}. Check the number.</p>${button('haveit', `I have bin ${n} with me: add it`)}`;
+          $('#haveit').onclick = () => aside(n, b);
+          return;
+        }
         if (!fits.some(x => x.bin_no === n)) fits.unshift({ ...b, added: true });
       }
       ticked.add(n); draw(); toast(`Bin ${n} ticked`);
@@ -1554,7 +1558,11 @@ function wireRunAdd(after) {
     const b = runBin(n), no = text => { box.innerHTML = problem(text); };
     if (run.picks[n]) return no(`Bin ${n} is already on your list.`);
     if (b?.status === 'Disposed') return no(`The app shows bin ${n} as thrown out.`);
-    if (b?.location_code === run.to) return no(`The app already has bin ${n} in ${b.location}.`);
+    if (b?.location_code === run.to && b.status === 'Active') {   // the app is wrong about the place: the person has the bin with them
+      box.innerHTML = `<p class="note warn">The app already has bin ${n} in ${esc(b.location)}: ${esc(b.subcategory)}, packed ${showDate(b.packed_on)}. Check the number.</p>${button('haveit', `I have bin ${n} with me: add it`)}`;
+      $('#haveit').onclick = () => runFix(n, after);
+      return;
+    }
     if (!b || b.status !== 'Active') {
       box.innerHTML = `<p class="note warn">${b?.status === 'Empty' ? `The app shows bin ${n} as empty.` : `Bin ${n} wasn't in the app when this list was loaded.`} Check the number.</p>${button('addNew', `Number is right, ${b?.status === 'Empty' ? 'fill in' : 'add'} bin ${n}`)}`;
       $('#addNew').onclick = () => runFix(n, after);
@@ -1686,8 +1694,10 @@ function runGone(no, y) {
 // The details on the label win. The correction waits on the phone and is saved with the run.
 function runFix(no, after) {
   const was = runBin(no), full = was?.status === 'Active', old = run.picks[no], b = was ? fixed(no) : {};
-  start(`${full ? 'Fix' : 'Add'} bin ${no}`, `<div id="rest"><p class="muted">Copy what is written on the bin. It is saved together with the rest of the run.</p>${detailFields(b, false)}<div id="refilled"></div>
-    ${was?.location_code || run.from ? '' : radios('loc', 'Where is it now?', stores().map(l => ({ value: l.code, text: l.name.replace('Offsite Storage', 'Offsite') })), old?.fix?.p_location)}
+  // Already at the end of the trip in the app: the correction puts it back where it really was, and the run then moves it
+  const wrong = was?.location_code === run.to, place = !wrong && was?.location_code || run.from;
+  start(`${full ? 'Fix' : 'Add'} bin ${no}`, `<div id="rest">${wrong && full ? `<p class="note warn">The app had this bin in ${esc(was.location)}. Saving the run records that it really arrives now.</p>` : ''}<p class="muted">Copy what is written on the bin. It is saved together with the rest of the run.</p>${detailFields(b, false)}<div id="refilled"></div>
+    ${place ? '' : radios('loc', wrong ? 'Which storage place did it come from?' : 'Where is it now?', stores().map(l => ({ value: l.code, text: l.name.replace('Offsite Storage', 'Offsite') })), old?.fix?.p_location)}
     <div id="problem"></div><button class="go" id="save">Done, back to the list</button></div>`);
   setBack(after);
   wireDetails();
@@ -1698,10 +1708,10 @@ function runFix(no, after) {
   ask(old?.how === 'refill');
   $('#save').onclick = () => {
     let d;
-    try { d = details(no, b, was?.location_code || run.from || picked('loc')); } catch (e) { return showProblem(e); }
+    try { d = details(no, b, place || picked('loc')); } catch (e) { return showProblem(e); }
     if (d.p_packed_on > today()) return showProblem(new Error('The date can\'t be in the future.'));
     delete d.p_bin_no;
-    const same = full && d.p_subcategory_id === was.subcategory_id && d.p_label_color === was.label_color && d.p_packed_on === was.packed_on && d.p_first_out === was.first_out
+    const same = full && !wrong && d.p_subcategory_id === was.subcategory_id && d.p_label_color === was.label_color && d.p_packed_on === was.packed_on && d.p_first_out === was.first_out
       && d.p_notes.trim() === (was.notes || '') && [...(d.p_labels || [])].sort().join() === [...(was.labels || [])].sort().join();
     if (!was) run.bins.push({ bin_no: no, status: 'None', location_code: null, updated_at: null });
     run.picks[no] = same ? { ok: true } : { ok: true, how: !full ? 'fill' : $('#again')?.checked ? 'refill' : 'edit', fix: d };

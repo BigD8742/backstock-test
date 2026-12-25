@@ -62,7 +62,7 @@ em.miss { background: #fbe3de; color: #7d1a11; } em.ok { background: #d5e8e4; co
 .ic.sheet { background: #74496b; }
 .ic.request { background: #3b628a; }
 .ic.run { background: var(--gold); }
-#suggest { font-size: 17px; }
+#suggest { font-size: 17px; } #addproblem .plain { margin: 0 0 18px; }
 #swaps ul.list, #kindlist { margin-bottom: 18px; } #lookup { margin-top: 28px; }
 .fold.kind { margin: 0 0 8px; padding: 8px 16px; text-align: left; box-shadow: none; } .fold.kind b { font: 700 17px/1.3 -apple-system, "Segoe UI", Roboto, Arial, sans-serif; } .fold.kind small { display: block; font-size: 15px; font-weight: 400; color: var(--muted); }
 .fold.kind + ul.list { margin-bottom: 14px; }
