@@ -1,5 +1,5 @@
-import { supabaseApi } from './api.js?v=30';   // raise v here, on the next line and in index.html with every update
-import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=30';
+import { supabaseApi } from './api.js?v=31';   // raise v here, on the next line and in index.html with every update
+import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=31';
 
 const cfg = window.BSM_CONFIG;
 const $ = (s, el = document) => el.querySelector(s);
@@ -299,6 +299,13 @@ function wireNewLabel() {
 const subField = (id, label = 'Subcategory', none = 'Choose…') => `<div class="field"><label for="sub">${label}</label><select id="sub"><option value="">${none}</option>${
   [...new Set(lists.subcategories.map(s => s.season))].map(se => `<optgroup label="${esc(se)}">${lists.subcategories.filter(s => s.season === se && (s.active || s.id === id)).map(s =>
     `<option value="${s.id}"${s.id === id ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}</optgroup>`).join('')}</select></div>`;
+// Whole seasons first, then every subcategory under its season. A season's value starts with "season:".
+const kindOptions = (was = '') => {
+  const seasons = [...new Set(lists.subcategories.filter(s => s.active).map(s => s.season))];
+  return `<optgroup label="A whole season">${seasons.map(s => `<option value="season:${esc(s)}"${was === `season:${s}` ? ' selected' : ''}>All ${esc(s)}</option>`).join('')}</optgroup>${
+    seasons.map(se => `<optgroup label="${esc(se)}">${lists.subcategories.filter(s => s.season === se && (s.active || `${s.id}` === was)).map(s =>
+      `<option value="${s.id}"${`${s.id}` === was ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}</optgroup>`).join('')}`;
+};
 function detailFields(b = {}, askPlace = true) {
   return `
     ${subField(b.subcategory_id)}
@@ -1195,13 +1202,11 @@ async function requestsHome(note = '') {
 }
 
 function askForBins(r = null) {
-  const seasons = [...new Set(lists.subcategories.filter(s => s.active).map(s => s.season))], was = r?.subcategory_id ? `${r.subcategory_id}` : r?.season ? `season:${r.season}` : '';
+  const was = r?.subcategory_id ? `${r.subcategory_id}` : r?.season ? `season:${r.season}` : '';
   const back = () => r ? openRequest(r.id) : requestsHome();
   const at = start(r ? 'Change request' : 'New request', `${radios('way', 'What do you need?', Object.entries(ASK_WAY).map(([value, text]) => ({ value, text })), r?.direction)}
     <div class="field"><label for="what">Which bins?</label><select id="what"><option value="">No certain kind</option>
-      <optgroup label="A whole season">${seasons.map(s => `<option value="season:${esc(s)}"${was === `season:${s}` ? ' selected' : ''}>All ${esc(s)}</option>`).join('')}</optgroup>${
-      seasons.map(se => `<optgroup label="${esc(se)}">${lists.subcategories.filter(s => s.season === se && (s.active || `${s.id}` === was)).map(s =>
-        `<option value="${s.id}"${`${s.id}` === was ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}</optgroup>`).join('')}</select><div id="have" class="muted"></div></div>
+      ${kindOptions(was)}</select><div id="have" class="muted"></div></div>
     <div class="field"><label for="many">How many bins? (if it matters)</label><input id="many" inputmode="numeric" maxlength="2" autocomplete="off" value="${r?.how_many ?? ''}"></div>
     <div class="field"><label for="certain">Certain bin numbers (if you know them)</label><input id="certain" inputmode="numeric" autocomplete="off" placeholder="412 527" value="${esc(r?.asked_bins.join(' '))}"></div>
     <div class="field"><label for="why">Note (optional)</label><input id="why" maxlength="200" autocomplete="off" placeholder="Denim section is low" value="${esc(r?.note)}"></div>
@@ -1217,7 +1222,7 @@ function askForBins(r = null) {
     const v = $('#what').value;
     if (!v || !bins) { $('#have').textContent = ''; return; }
     const some = bins.filter(b => v.startsWith('season:') ? b.season === v.slice(7) : `${b.subcategory_id}` === v);
-    $('#have').textContent = some.length ? `Full bins now: ${lists.locations.map(l => [l.name, some.filter(b => b.location_code === l.code).length]).filter(x => x[1]).map(([n, c]) => `${n} ${c}`).join(' · ')}` : 'The app shows no full bins of this.';
+    $('#have').textContent = some.length ? `Full bins now: ${lists.locations.map(l => [l.name, some.filter(b => b.location_code === l.code).length]).filter(x => x[1]).map(([n, c]) => `${n}: ${c}`).join(' · ')}` : 'The app shows no full bins of this.';
   };
   $('#what').onchange = have;
   api.read('bins_now', 'status=eq.Active').then(x => { if (at === screenNo) { bins = x; have(); } }, () => {});   // only a help line
@@ -1374,28 +1379,41 @@ function emptyBin(no, note = '') {
 }
 
 // ---------------------------------------------------------------- look up / edit
-// Lists the bins with a special label, oldest first. Hidden while a bin number is typed.
-function wireFind(at) {
+// Lists the full bins of a season, a subcategory or a special label, oldest first. Hidden while a bin number is typed.
+// from: { kind } or { label }, plus how far down the list was, so Back from a bin returns to the same place.
+function wireFind(at, from) {
   const show = () => { $('#find').hidden = $('#bin').value.length === 3; };
   $('#bin').addEventListener('input', show); show();
-  document.querySelectorAll('input[name=find]').forEach(r => { r.onchange = async () => {
-    const box = $('#found'); box.innerHTML = '<p class="muted">Looking…</p>';
+  let turn = 0;
+  const list = async (now, y) => {
+    const box = $('#found'), mine = ++turn;
+    if (!now.kind && !now.label) { box.innerHTML = ''; return; }
+    box.innerHTML = '<p class="muted">Looking…</p>';
+    const what = now.label ? `labels=cs.${encodeURIComponent(`{${JSON.stringify(now.label)}}`)}`
+      : now.kind.startsWith('season:') ? `season=eq.${encodeURIComponent(now.kind.slice(7))}` : `subcategory_id=eq.${now.kind}`;
     try {
-      const wanted = encodeURIComponent(`{${JSON.stringify(r.value)}}`);
-      const bins = await api.read('bins_now', `status=eq.Active&labels=cs.${wanted}&order=packed_on,bin_no`);
-      if (at !== screenNo || picked('find') !== r.value) return;
-      box.innerHTML = bins.length ? `<p class="muted">${bins.length} bin${bins.length === 1 ? '' : 's'}, oldest first</p><ul class="list">${bins.map(b =>
+      const bins = await api.read('bins_now', `status=eq.Active&${what}&order=packed_on,bin_no`);
+      if (at !== screenNo || mine !== turn) return;
+      const where = [...lists.locations.map(l => [l.name, l.code]), ['No location', null]].map(([n, c]) => [n, bins.filter(b => (b.location_code || null) === c).length]).filter(x => x[1]);
+      box.innerHTML = bins.length ? `<p class="muted"><b>${plural(bins.length, 'full bin')}</b>, oldest first<br>${where.map(([n, c]) => `${esc(n)}: ${c}`).join(' · ')}</p><ul class="list">${bins.map(b =>
         `<li><span><b>${esc(b.bin_no)}</b> ${esc(b.subcategory)}<small>${esc(b.location || 'No location')} · packed ${showDate(b.packed_on)}</small></span><button data-open="${esc(b.bin_no)}">Open</button></li>`).join('')}</ul>`
-        : '<p class="muted">No full bins with this label.</p>';
-      box.querySelectorAll('[data-open]').forEach(o => { o.onclick = () => editBin(o.dataset.open); });
-    } catch (e) { if (at === screenNo || e.signedOut) showProblem(e, box); }
-  }; });
+        : `<p class="muted">No full bins ${now.label ? 'with this label' : 'of this kind'}.</p>`;
+      box.querySelectorAll('[data-open]').forEach(o => { o.onclick = () => editBin(o.dataset.open, { ...now, y: scrollY }); });
+      if (y) scrollTo(0, y);
+    } catch (e) { if ((at === screenNo && mine === turn) || e.signedOut) showProblem(e, box); }
+  };
+  // one or the other: picking a kind clears the label, and the other way around
+  $('#kind').onchange = () => { document.querySelectorAll('input[name=find]').forEach(r => { r.checked = false; }); list({ kind: $('#kind').value }); };
+  document.querySelectorAll('input[name=find]').forEach(r => { r.onchange = () => { $('#kind').value = ''; list({ label: r.value }); }; });
+  if (from) list({ kind: from.kind, label: from.label }, $('#find').hidden ? 0 : from.y);
 }
-function editBin(no) {
+function editBin(no, from) {
   const at = start('Look up / Edit', `${binField}<div id="rest"></div>
-    ${lists.labels?.length ? `<div id="find">${radios('find', 'Or find bins by special label', lists.labels.map(l => ({ value: l.name, text: l.name })))}<div id="found"></div></div>` : ''}`);
+    <div id="find"><div class="field"><label for="kind">Or find bins by season or subcategory</label><select id="kind"><option value="">Choose…</option>${kindOptions(from?.kind)}</select></div>
+      ${lists.labels?.length ? radios('find', 'Or by special label', lists.labels.map(l => ({ value: l.name, text: l.name })), from?.label) : ''}<div id="found"></div></div>`);
   setBin(no);
-  if ($('#find')) wireFind(at);
+  wireFind(at, from);
+  if (no && from) setBack(() => editBin(undefined, from));
   watchBin((b, n) => {
     const rest = $('#rest');
     if (!b) { rest.innerHTML = `<p class="note warn">Bin ${n} is not in the app yet.</p>${button('toNew', `Add bin ${n}`)}`; $('#toNew').onclick = () => newBin(n); return; }
@@ -1408,10 +1426,11 @@ function editBin(no) {
       wireDetails();
       $('#save').onclick = ev => busy(ev.currentTarget, async () => {
         await api.run('edit_bin', details(n, b));
-        toast(`Bin ${n} updated`); editBin(n);
+        toast(`Bin ${n} updated`); editBin(n, from);
       });
     });
   });
+  if (from && !no) $('#bin').blur();   // back at the list: keep the phone's keyboard down
 }
 
 // ---------------------------------------------------------------- count
