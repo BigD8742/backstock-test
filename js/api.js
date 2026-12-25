@@ -9,12 +9,14 @@ export function supabaseApi({ supabaseUrl, publishableKey, env }) {
     session = s;
     try { s ? localStorage.setItem(KEY, JSON.stringify(s)) : localStorage.removeItem(KEY); } catch { /* private mode */ }
   }
-  async function send(path, { method = 'GET', body, token, picture } = {}) {   // picture: a photo to send, or true to get one back
+  async function send(path, { method = 'GET', body, token, picture, seconds = method === 'GET' && !picture ? 25 : 0 } = {}) {   // seconds: how long to wait before calling it no connection
+      // picture: a photo to send, or true to get one back
     let r;
     try {
       r = await fetch(supabaseUrl + path, {
         method,
         headers: { apikey: publishableKey, 'Content-Type': picture instanceof Blob ? 'image/jpeg' : 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        signal: seconds && AbortSignal.timeout ? AbortSignal.timeout(seconds * 1000) : undefined,
         body: picture instanceof Blob ? picture : body === undefined ? undefined : JSON.stringify(body),
       });
     } catch {
@@ -60,7 +62,8 @@ export function supabaseApi({ supabaseUrl, publishableKey, env }) {
     },
     changePassword: password => call('/auth/v1/user', { method: 'PUT', body: { password } }),
     read: (table, query = '') => call(`/rest/v1/${table}${query ? '?' + query : ''}`),
-    run: (action, args) => call(`/rest/v1/rpc/${action}`, { method: 'POST', body: args }),
+    // Only a storage run may be cut off while saving: it can be sent again without harm
+    run: (action, args) => call(`/rest/v1/rpc/${action}`, { method: 'POST', body: args, ...(action === 'save_run' ? { seconds: 40 } : {}) }),
     // Photos of paper sheets, in private storage. Sending one twice is fine: the first copy stays.
     sendPhoto: (folder, name, blob) => call(`/storage/v1/object/sheet-photos/${folder}/${name}.jpg`, { method: 'POST', picture: blob })
       .catch(e => { if (e.status !== 409 && e.code !== 'Duplicate') throw e; }),

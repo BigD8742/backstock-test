@@ -1,5 +1,5 @@
-import { supabaseApi } from './api.js?v=34';   // raise v here, on the next line and in index.html with every update
-import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=34';
+import { supabaseApi } from './api.js?v=35';   // raise v here, on the next line and in index.html with every update
+import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=35';
 
 const cfg = window.BSM_CONFIG;
 const $ = (s, el = document) => el.querySelector(s);
@@ -19,6 +19,7 @@ const ICONS = {
   ed: '<rect x="6" y="11" width="20" height="15" rx="4"/><path d="M16 11V6M12.500 17.500v1.500M19.500 17.500v1.500M12.500 22.500h7M3 16.500v4M29 16.500v4"/><circle cx="16" cy="4.500" r="1.500"/>',
   sheet: '<path d="M7 3h13l5 5v21H7z"/><path d="M20 3v5h5M11 14h10M11 19h10M11 24h6"/>',
   request: '<path d="M2 8h16v14H2zM18 13h6l6 5v4H18"/><circle cx="8" cy="23.500" r="2.500"/><circle cx="24" cy="23.500" r="2.500"/>',
+  run: '<path d="M3 13L16 4l13 9v15H3z"/><path d="M10 20.500h11M17 16.500l4 4-4 4"/>',
   camera: '<path d="M4 10h6l2-4h8l2 4h6v16H4z"/><circle cx="16" cy="17.500" r="5"/>',
   home: '<path d="M4 15L16 5l12 10M7 13v14h18V13M13 27v-8h6v8"/>',
   onhand: '<path d="M5 9l11-5 11 5v14l-11 5-11-5zM5 9l11 5 11-5M16 14v14"/>',
@@ -182,16 +183,28 @@ const hasSheets = () => api.read('scan_batches_now', 'limit=1').then(() => true,
 const hasReader = () => api.read('scan_pages_now', 'limit=1').then(() => true, e => { if (e.status === 404) return false; throw e; });
 // false until the database has setup file 0007
 const hasRequests = () => api.read('bin_requests_now', 'limit=1').then(() => true, e => { if (e.status === 404) return false; throw e; });
+// false until the database has setup file 0010
+const hasRuns = () => api.read('storage_runs', 'limit=1').then(() => true, e => { if (e.status === 404) return false; throw e; });
+async function getReady() {
+  const [person] = await api.read('staff', `user_id=eq.${api.userId()}`);
+  if (!person || !person.active) return null;
+  const [locations, colors, subcategories, labels, sheets, requests, reader, runs] = await Promise.all([
+    api.read('locations', 'order=sort'), api.read('label_colors', 'order=sort'), readSubs(), readLabels(), hasSheets(), hasRequests(), hasReader(), hasRuns()]);
+  return { me: person, lists: { locations, colors, subcategories, labels, sheets, requests, reader, runs } };
+}
+// With an unfinished storage run on this phone, the app opens without a signal too, straight to that run
 async function enter() {
   if (!api.signedIn()) return signIn();
+  run = null;
+  const last = stored(LAST), waiting = last?.user === api.userId() && keptRun(last.me.id);
   try {
-    const [person] = await api.read('staff', `user_id=eq.${api.userId()}`);
-    if (!person || !person.active) { await api.signOut(); return signIn('This login is not on the active staff list. Ask an admin to add you.'); }
-    const [locations, colors, subcategories, labels, sheets, requests, reader] = await Promise.all([
-      api.read('locations', 'order=sort'), api.read('label_colors', 'order=sort'), readSubs(), readLabels(), hasSheets(), hasRequests(), hasReader()]);
-    me = person; lists = { locations, colors, subcategories, labels, sheets, requests, reader };
+    const got = await (waiting ? Promise.race([getReady(), new Promise((_, no) => setTimeout(() => no(Object.assign(new Error('No connection.'), { offline: true })), 7000))]) : getReady());
+    if (!got) { await api.signOut(); return signIn('This login is not on the active staff list. Ask an admin to add you.'); }
+    ({ me, lists } = got);
+    store(LAST, { user: api.userId(), me, lists });
     home();
   } catch (e) {
+    if (e.offline && waiting) { ({ me, lists } = last); runHome(); toast('No signal. Your list is on this phone.'); return; }
     if (e.signedOut) return signIn(e.message);
     if (!main.querySelector('#f')) {
       start('Backstock Manager', `${problem(e.message)}<button class="go" id="again">Try again</button>`, false);
@@ -221,16 +234,18 @@ function wireFold(id, box, key, draw) {
 }
 function home() {
   section = 'home';
+  const going = run ?? keptRun(me.id);
   const at = start('Backstock Manager', `
     <p class="hello">Hi, ${esc(me.name.split(' ')[0])}!</p><p class="muted">What are you doing with a bin?</p>
     <div class="tiles">${[['new', 'New bin', 'A full bin, ready to log'], ['move', 'Move bins', 'To or from storage'],
       ['empty', 'Empty bin', 'To the floor or tossed'], ['edit', 'Look up / Edit', 'Find or fix a bin']].map(([k, t, d]) =>
       `<button data-go="${k}">${icon(k)}<b>${t}</b><small>${d}</small></button>`).join('')}</div>
+    ${lists.runs ? `<div class="rows one"><button data-go="run">${icon('run')}<span><b>Storage run</b><small>${going ? `<em class="going">${going.sent ? 'Waiting to save' : 'Not finished'} · ${plural(Object.keys(going.picks).length, 'bin')}</em>` : 'Plan a trip to or from storage'}</small></span></button></div>` : ''}
     ${lists.requests ? `<div class="rows one"><button data-go="requests">${icon('request')}<span><b>Bin requests</b><small id="waiting">Ask for bins, or send some to storage</small></span></button></div>` : ''}
     ${lists.sheets ? `<div class="rows one"><button data-go="sheets">${icon('sheet')}<span><b>Paper sheets</b><small>${lists.reader ? 'Take a photo, check it and save it' : 'Check a written sheet and save it'}</small></span></button></div>` : ''}
     ${foldBar('latest', 'Latest changes', 'recent')}
     <div class="ed">${icon('ed')}<span><b>Ask Ed</b><small>Your inventory assistant. He moves in once counts and reports are done.</small></span></div>`, false);
-  const go = { new: newBin, move: moveBins, empty: emptyBin, edit: editBin, sheets: sheetsHome, requests: requestsHome };
+  const go = { new: newBin, move: moveBins, empty: emptyBin, edit: editBin, sheets: sheetsHome, requests: requestsHome, run: runHome };
   document.querySelectorAll('[data-go]').forEach(b => { b.onclick = () => go[b.dataset.go](); });
   waitingRequests();
   wireFold('latest', 'recent', LATEST, () => { $('#recent').innerHTML = '<p class="muted">Loading…</p>'; latestChanges(at); });
@@ -353,7 +368,7 @@ function details(binNo, b = {}, place = picked('loc')) {
 
 const findBin = async no => (await api.read('bins_now', `bin_no=eq.${no}`))[0] || null;
 const binCard = b => `<div class="card bincard"${COLORS[b.label_color] ? ` style="--tag:${COLORS[b.label_color] === '#fff' ? '#d9d2ca' : COLORS[b.label_color]}"` : ''}>
-  <div class="head"><strong>Bin ${esc(b.bin_no)}</strong><span class="pill ${esc(b.status)}">${{ Active: 'Full', Empty: 'Empty', Disposed: 'Thrown out' }[b.status]}</span></div>${b.first_out ? '⭐ First Out<br>' : ''}${
+  <div class="head"><strong>Bin ${esc(b.bin_no)}</strong><span class="pill ${esc(b.status)}">${{ Active: 'Full', Empty: 'Empty', Disposed: 'Thrown out' }[b.status]}</span></div>${b.first_out ? '⭐ First Out<br>' : ''}${missingTag(b) && `${missingTag(b)}<br>`}${
   b.status === 'Active' ? `${esc(b.subcategory)} · ${esc(b.label_color || 'no color')}<br>${b.labels?.length ? `${b.labels.map(l => `<span class="tag">${esc(l)}</span>`).join('')}<br>` : ''}` : ''}${esc(b.location || 'No location')}${
   b.status === 'Active' ? `<br><span class="muted">Packed ${showDate(b.packed_on)} (${b.days_old} days)${b.items_estimate == null ? '' : ` · about ${b.items_estimate} items`}</span>` : ''}${
   b.notes ? `<br><span class="muted">${esc(b.notes)}</span>` : ''}</div>`;
@@ -1055,16 +1070,18 @@ async function practicePage() {
 
 // ---------------------------------------------------------------- move bins (one or a whole storage run)
 // Staff check each bin against its label while moving, so a bin can be fixed (or added) without losing the list.
+// The list is kept on the phone for the rest of the day, so closing the app or leaving this screen doesn't lose it.
 function moveBins(no, note = '') {
-  const list = new Map(), late = [];
+  const KEEP = `bsm-move-${cfg.env}-${me.id}`, kept = stored(KEEP), list = new Map(kept?.on === today() ? kept.bins.map(b => [b.bin_no, { bin: b }]) : []), late = [];
   let fixing = false;
   start('Move bins', `${note}${binField}
     <p class="muted">Type each bin number. Check what the app shows against the label, and tap <b>Fix</b> if something is wrong.</p><div id="problem"></div>
-    <div id="rows"></div>${places('Where are they going?', null, 'to')}${dateField('Date moved')}<button class="go" id="save" disabled>Move</button>`);
+    <div id="rows"></div>${places('Where are they going?', null, 'to')}${dateField('Date moved')}<button class="go" id="save" disabled>Move</button>${button('clear', 'Clear this list')}`);
   const at = screenNo, input = $('#bin');
-  unsaved = () => list.size > 0;
   const draw = () => {
+    store(KEEP, list.size ? { on: today(), bins: [...list.values()].map(x => x.bin) } : null);
     if (fixing) return;
+    $('#clear').hidden = !list.size;
     const ready = [...list.values()].filter(x => !x.failed).length;
     $('#rows').innerHTML = list.size ? `<ul class="list" style="margin-bottom:14px">${[...list].reverse().map(([n, { bin: b, failed }]) =>
       `<li><span><b>${n}</b> ${esc(b.subcategory || 'Empty bin')}${b.status === 'Active' ? `<small>${b.first_out ? '⭐ ' : ''}<i class="dot" style="background:${COLORS[b.label_color] || 'none'}"></i>${esc(b.label_color || 'No color')} · packed ${showDate(b.packed_on)}</small>${
@@ -1089,12 +1106,11 @@ function moveBins(no, note = '') {
     wireDetails();
     if (!full) $('#date').value = '';   // the date on the label, not today
     const typed = unsaved;
-    unsaved = () => list.size > 0 || typed();
     const close = () => {
       if (!fixing || at !== screenNo) return;
       fixing = false;
       main.replaceChildren(held); header('Move bins', true);
-      unsaved = () => list.size > 0;
+      unsaved = null;
       $('#problem').innerHTML = ''; draw();
     };
     $('#back').onclick = () => { if (!typed() || confirm('Leave without saving?')) close(); };
@@ -1137,7 +1153,17 @@ function moveBins(no, note = '') {
     if (input.value.length === 3) { const n = input.value; input.value = ''; add(n); }
   };
   document.querySelectorAll('input[name=to]').forEach(r => { r.onchange = draw; });
-  if (no) add(no); else input.focus();
+  $('#clear').hidden = !list.size;
+  $('#clear').onclick = () => { if (confirm('Clear this list? Nothing is moved.')) { list.clear(); draw(); } };
+  if (list.size) {
+    draw();
+    api.read('bins_now', `bin_no=in.(${[...list.keys()].join(',')})`).then(now => {   // the bins may have changed since
+      if (at !== screenNo) return;
+      now.forEach(b => { const x = list.get(b.bin_no); if (x) x.bin = b; });
+      draw();
+    }, () => {});   // no signal: what the phone kept is shown
+  }
+  if (no) { if (!list.has(no)) add(no); } else input.focus();
   $('#save').onclick = async ev => {
     await busy(ev.currentTarget, async () => {
       const to = picked('to'), on = $('#date').value;
@@ -1150,7 +1176,7 @@ function moveBins(no, note = '') {
         if (at !== screenNo) return;
       }
       if (moved) toast(`${moved} bin${moved === 1 ? '' : 's'} moved`);
-      if (!list.size) return moveBins(null, lateNote('Moved', late));
+      if (!list.size) { store(KEEP, null); return moveBins(null, lateNote('Moved', late)); }
       throw new Error(`${moved} moved, ${list.size} not moved. See the reason under each bin.`);
     });
     if (at === screenNo) draw();
@@ -1358,6 +1384,405 @@ async function openRequest(id) {
   draw();
 }
 
+// ---------------------------------------------------------------- storage run
+// One trip: choose bins, check each against its label, save them all at once. The bins and requests are loaded at the start and
+// every tap is kept on the phone, because storage can have no signal at all. Nothing is saved to the database before the last step.
+// run.picks: bin number -> { ok: checked against the label, how + fix: a correction that is saved with the run }
+// run.gone:  bin number -> { what, to } for bins that aren't where the app says
+// run.sent:  a save went out but no answer came back. The list is locked until it does; sending it again can't move anything twice.
+let run = null;
+const RUN = id => `bsm-run-${cfg.env}-${id}`, LAST = `bsm-last-${cfg.env}`;
+const stored = key => { try { return JSON.parse(localStorage.getItem(key)); } catch { return null; } };
+const store = (key, value) => { try { value == null ? localStorage.removeItem(key) : localStorage.setItem(key, JSON.stringify(value)); return true; } catch { return false; } };
+const keptRun = id => { const r = stored(RUN(id)); return r?.v === 1 ? r : null; };
+const keepRun = () => { if (!store(RUN(me.id), run)) toast('This phone can\'t keep the list. Leave the app open.'); };
+const shortPlace = code => placeName(code).replace('Offsite Storage', 'Offsite');
+const missingTag = b => b.missing_on ? `<em class="miss">Couldn't find it ${showDate(b.missing_on)} ${esc(b.missing_initials)}</em>` : '';
+// Which season to send to storage first. Only the order of the lists depends on it.
+const offSeason = () => { const m = Number(today().slice(5, 7)); return m >= 8 || m === 1 ? 'Spring/Summer' : 'Fall/Winter'; };
+
+const runBin = no => run.bins.find(b => b.bin_no === no);
+// The bin as it will be after its correction is saved
+const fixed = no => {
+  const b = runBin(no), f = run.picks[no]?.fix;
+  if (!f) return b;
+  const s = subOf(f.p_subcategory_id);
+  return { ...b, status: 'Active', subcategory_id: s.id, subcategory: s.name, season: s.season, label_color: f.p_label_color, packed_on: f.p_packed_on, first_out: f.p_first_out, labels: f.p_labels || [], notes: f.p_notes, item_count: f.p_item_count };
+};
+const askFits = (r, b) => r.asked_bins.includes(b.bin_no) || (r.subcategory_id ? b.subcategory_id === r.subcategory_id : !!r.season && b.season === r.season);
+// Going to storage the newest leave first; coming back First Out and the oldest come first
+const runOrder = (a, b) => run.way === TO_STORE ? b.first_out - a.first_out || a.packed_on.localeCompare(b.packed_on) || a.bin_no.localeCompare(b.bin_no)
+  : a.first_out - b.first_out || b.packed_on.localeCompare(a.packed_on) || a.bin_no.localeCompare(b.bin_no);
+// Shares the chosen bins out over the requests, oldest request first. Certain bins count before the rest.
+function runRequests() {
+  const used = new Set(), picks = Object.keys(run.picks);
+  return run.requests.filter(r => r.direction === run.way).map(r => {
+    const want = r.how_many ? Math.max(r.how_many - r.moved_bins.length, 0) : Infinity;
+    const mine = picks.filter(n => !used.has(n) && askFits(r, fixed(n))).sort((a, b) => r.asked_bins.includes(b) - r.asked_bins.includes(a)).slice(0, want);
+    mine.forEach(n => used.add(n));
+    const have = [...mine, ...r.moved_bins], full = mine.length > 0 && (r.how_many ? have.length >= r.how_many : r.asked_bins.length > 0 && r.asked_bins.every(n => have.includes(n)));   // no number given: the person decides
+    return { r, mine, done: run.done[r.id] ?? full };
+  });
+}
+
+// Suggestions only fill the list: each bin still gets checked against its label, and can be unticked. A pick keeps why it was suggested in tip.
+const SWAP = 'Swap';
+const runFree = () => run.bins.filter(b => b.status === 'Active' && b.location_code === run.from && !run.gone[b.bin_no] && !b.missing_on && b.season !== 'Storage').sort(runOrder);
+const runThere = id => run.bins.filter(b => b.status === 'Active' && b.location_code === run.to && b.subcategory_id === id);
+// total: how many bins should be on the list, swaps not counted. What staff asked for comes first. Then, going out, out-of-season bins and after
+// that the newest bin of whichever subcategory has the most left, never its last one or a First Out bin. Coming back, the oldest bin of
+// whichever in-season subcategory has the fewest in the Back Room. Returns how many are on the list.
+function suggestRun(total) {
+  for (const [no, p] of Object.entries(run.picks)) if (p.tip && p.tip !== SWAP && !p.ok) delete run.picks[no];
+  const off = offSeason(), toStore = run.way === TO_STORE, count = () => Object.values(run.picks).filter(p => p.tip !== SWAP).length;
+  const free = () => runFree().filter(b => !run.picks[b.bin_no] && (toStore || !b.first_out));
+  const take = (b, tip) => { run.picks[b.bin_no] = { ok: false, tip }; };
+  for (const { r, mine } of runRequests()) {
+    let left = r.how_many ? r.how_many - r.moved_bins.length - mine.length : r.asked_bins.length ? 0 : Infinity;
+    for (const b of runFree()) if (!run.picks[b.bin_no] && count() < total && (r.asked_bins.includes(b.bin_no) || (askFits(r, b) && left > 0))) { take(b, 'Asked for'); left--; }
+  }
+  if (!toStore) for (const b of free()) if (b.season === off && count() < total) take(b, 'Out of season');
+  while (count() < total) {
+    const kinds = new Map();
+    for (const b of free()) if (b.season !== off) kinds.set(b.subcategory_id, [...(kinds.get(b.subcategory_id) || []), b]);
+    const picked_ = id => Object.keys(run.picks).filter(n => fixed(n).subcategory_id === id).length;
+    const all = [...kinds].map(([id, bins]) => ({ bins, here: runFree().filter(b => b.subcategory_id === id && !run.picks[b.bin_no]).length, there: runThere(id).length + picked_(id) })).filter(k => toStore || k.here > 1);
+    if (!all.length) break;
+    all.sort((a, b) => toStore ? a.there - b.there || runOrder(a.bins[0], b.bins[0]) : b.here - a.here || runOrder(a.bins[0], b.bins[0]));
+    take(all[0].bins[0], toStore ? 'Few in the Back Room' : 'Many in the Back Room');
+  }
+  return count();
+}
+// First in, first out: subcategories where storage has bins packed before the newest ones in the Back Room. most: how many swaps would help
+function runSwaps() {
+  return [...new Set(runFree().map(b => b.subcategory_id))].map(id => {
+    const here = runFree().filter(b => b.subcategory_id === id && !b.first_out), old = runThere(id).filter(b => !b.missing_on).sort((a, b) => a.packed_on.localeCompare(b.packed_on));
+    let most = 0;
+    while (here[most] && old[most] && old[most].packed_on < here[most].packed_on) most++;
+    return { id, here, old, most, name: here[0]?.subcategory, season: here[0]?.season, now: here.filter(b => run.picks[b.bin_no]?.tip === SWAP).length };
+  }).filter(x => x.most && x.season !== offSeason()).sort((a, b) => b.most - a.most || a.name.localeCompare(b.name));
+}
+// A whole season, a family such as all Fall/Winter dresses, or one subcategory. Returns null or a test for a bin.
+const familyOf = name => name.split(/[\s/-]+/)[0];
+function runKinds(was) {
+  const subs = lists.subcategories.filter(s => s.active), families = [];
+  for (const se of new Set(subs.map(s => s.season))) {
+    const mine = subs.filter(s => s.season === se);
+    for (const f of [...new Set(mine.map(s => familyOf(s.name)))].sort()) { const n = mine.filter(s => familyOf(s.name) === f).length; if (n > 1 && n < mine.length) families.push([`family:${se}|${f}`, `All ${f}, ${se}`]); }
+  }
+  return `<option value="">Pick a season or subcategory…</option><optgroup label="Together">${families.map(([v, t]) => `<option value="${esc(v)}"${v === was ? ' selected' : ''}>${esc(t)}</option>`).join('')}</optgroup>${kindOptions(was)}`;
+}
+const kindTest = v => {
+  if (!v) return null;
+  if (v.startsWith('season:')) return b => b.season === v.slice(7);
+  if (v.startsWith('family:')) { const [se, f] = v.slice(7).split('|'); return b => b.season === se && familyOf(b.subcategory) === f; }
+  return b => `${b.subcategory_id}` === v;
+};
+
+async function readRun() {
+  const [bins, requests] = await Promise.all([api.read('bins_now', 'order=bin_no'), api.read('bin_requests_now', 'status=eq.pending&order=requested_at')]);
+  return { bins, requests, at: Date.now() };
+}
+// Puts newer bins in the run. A chosen bin that changed has to be checked again; one that already went is taken off. Returns what to tell the person.
+function takeBins(fresh, all) {
+  const said = [];
+  for (const no of [...Object.keys(run.picks), ...Object.keys(run.gone)]) {
+    const was = runBin(no), now = fresh.find(b => b.bin_no === no);
+    if ((now?.updated_at ?? null) === (was?.updated_at ?? null)) continue;
+    delete run.gone[no];
+    if (now?.location_code === run.to || now?.status === 'Disposed') { delete run.picks[no]; said.push(`Bin ${no} is off your list: the app now has it ${now.status === 'Disposed' ? 'thrown out' : `in ${now.location}`}.`); }
+    else { if (run.picks[no]) run.picks[no] = { ok: false }; said.push(`Bin ${no} was changed by someone else. Check it again.`); }
+  }
+  const keep = all ? run.bins.filter(b => b.status === 'None' && run.picks[b.bin_no] && !fresh.some(f => f.bin_no === b.bin_no)) : run.bins.filter(b => !fresh.some(f => f.bin_no === b.bin_no));
+  run.bins = [...fresh, ...keep];
+  return said;
+}
+
+function runHome() {
+  section = 'home';
+  run ??= keptRun(me.id);
+  if (run) return run.sent ? runCheck() : runChoose();
+  start('Storage run', `<p class="muted">Choose the bins for a trip, check each one, and save them all at once.</p>
+    ${radios('way', 'What are you doing?', [{ value: 'to_storage', text: 'Take bins to storage' }, { value: TO_STORE, text: 'Bring bins to the store' }], 'to_storage')}
+    ${radios('site', 'Which storage place?', binPlaces().filter(l => l.is_storage).map(l => ({ value: l.code, text: l.name.replace('Offsite Storage', 'Offsite') })))}
+    ${lists.sheets ? `<div class="card" id="wall"><b>Is the inventory sheet up to date?</b><p class="muted" id="lastsheet">If there are lines on the wall sheet that aren't in the app yet, enter them first.</p>${button('sheet', lists.reader ? 'Add a photo of the sheet' : 'Open paper sheets')}</div>` : ''}
+    <div id="problem"></div><button class="go" id="begin">Start</button><p class="muted">This loads the bins onto your phone. After that you can choose without a signal.</p>`);
+  const at = screenNo;
+  document.querySelectorAll('input[name=way]').forEach(r => { r.onchange = () => { if ($('#wall')) $('#wall').hidden = picked('way') === TO_STORE; }; });
+  if ($('#sheet')) {
+    $('#sheet').onclick = () => sheetsHome();
+    api.read('scan_batches_now', 'status=neq.discarded&order=added_at.desc&limit=30').then(all => {
+      if (at !== screenNo) return;
+      const open = all.filter(b => b.status === 'open').length, [last] = all.filter(b => b.status === 'saved').sort((a, b) => b.closed_at.localeCompare(a.closed_at));
+      $('#lastsheet').innerHTML = `${last ? `Last sheet saved ${storeDate(last.closed_at)} by ${esc(last.closed_by)}.` : 'No sheet saved yet.'} ${open ? `<b>${plural(open, 'sheet')} still waiting to be checked.</b>` : 'Enter any newer lines first.'}`;
+    }, () => {});   // only a help line
+  }
+  $('#begin').onclick = ev => busy(ev.currentTarget, async () => {
+    if (!picked('site')) throw new Error('Please pick the storage place.');
+    await beginRun(picked('way'), picked('site'));
+  });
+}
+async function beginRun(way, site, swaps = {}) {   // swaps: subcategory -> how many newer ones were just taken to storage
+  const at = screenNo, got = await readRun();
+  if (at !== screenNo) return;
+  run = { v: 1, key: newKey(), way, from: way === TO_STORE ? site : 'BR', to: way === TO_STORE ? 'BR' : site, picks: {}, gone: {}, done: {}, ...got };
+  runOpen = new Set(); runList = '';
+  for (const [id, n] of Object.entries(swaps)) runFree().filter(b => b.subcategory_id === Number(id)).slice(0, n).forEach(b => { run.picks[b.bin_no] = { ok: false, tip: SWAP }; });
+  keepRun(); runChoose();
+}
+const newKey = () => crypto.randomUUID?.() ?? '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, c => (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c / 4).toString(16));
+const runBanner = () => `<div class="banner ${esc(run.way === TO_STORE ? run.from : run.to)}">${placeIcon(run.way === TO_STORE ? run.from : run.to)}<div><strong>${esc(shortPlace(run.from))} → ${esc(shortPlace(run.to))}</strong>
+  <div>List loaded ${new Date(run.at).toLocaleString('en-US', { ...(storeDate(run.at) === showDate(today()) ? {} : { month: 'numeric', day: 'numeric' }), hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' })}</div></div></div>`;
+const runWhat = b => `<b>${esc(b.bin_no)}</b> ${esc(b.subcategory || 'Empty bin')}${b.packed_on ? `<small>${b.first_out ? '⭐ ' : ''}<i class="dot" style="background:${COLORS[b.label_color] || 'none'}"></i>${esc(b.label_color || 'No color')} · packed ${showDate(b.packed_on)}</small>` : ''}${
+  b.labels?.length ? `<small>${b.labels.map(esc).join(', ')}</small>` : ''}`;
+const GONE = { Empty: 'Emptied to the floor', moved: 'Somewhere else', unsure: 'Couldn\'t find it' };
+
+// Typing a number adds any bin, whatever the lists above suggest
+function wireRunAdd(after) {
+  $('#bin').oninput = ev => {
+    const n = ev.target.value = ev.target.value.replace(/\D/g, ''), box = $('#addproblem');
+    box.innerHTML = '';
+    if (n.length < 3) return;
+    ev.target.value = '';
+    const b = runBin(n), no = text => { box.innerHTML = problem(text); };
+    if (run.picks[n]) return no(`Bin ${n} is already on your list.`);
+    if (b?.status === 'Disposed') return no(`The app shows bin ${n} as thrown out.`);
+    if (b?.location_code === run.to) return no(`The app already has bin ${n} in ${b.location}.`);
+    if (!b || b.status !== 'Active') {
+      box.innerHTML = `<p class="note warn">${b?.status === 'Empty' ? `The app shows bin ${n} as empty.` : `Bin ${n} wasn't in the app when this list was loaded.`} Check the number.</p>${button('addNew', `Number is right, ${b?.status === 'Empty' ? 'fill in' : 'add'} bin ${n}`)}`;
+      $('#addNew').onclick = () => runFix(n, after);
+      return;
+    }
+    run.picks[n] = { ok: false }; delete run.gone[n];
+    keepRun(); after(); toast(`Bin ${n} added${b.location_code === run.from ? '' : `. The app had it in ${b.location || 'no location'}`}`);
+  };
+}
+const runAddField = '<div class="field"><label for="bin">Add a bin by number</label><input id="bin" class="binno" inputmode="numeric" maxlength="3" autocomplete="off" placeholder="000"></div><div id="addproblem"></div>';
+
+let runOpen = new Set(), runList = '';   // which lists are unfolded, and the season or subcategory looked up
+function runChoose(y = 0, note = '') {
+  section = 'home';
+  start('Storage run', `${note}${runBanner()}${runAddField}
+    <div class="field"><label for="howmany">${run.way === TO_STORE ? 'How many bins can you bring back?' : 'How many bins need to go?'}</label><div class="addrow"><input id="howmany" inputmode="numeric" maxlength="2" autocomplete="off" placeholder="10">${button('suggest', 'Suggest bins')}</div></div>
+    <div id="said"></div><div id="extra"></div><div id="asks"></div><div id="swaps"></div>
+    <div class="field" id="lookup"><label for="kind">See one kind of bin at ${esc(shortPlace(run.from))}</label><select id="kind">${runKinds(runList)}</select></div><div id="kindlist"></div><div id="groups"></div>
+    <div class="savebar"><button class="go" id="check"></button></div>
+    <div id="problem"></div>${button('reload', 'Load the list again')}${button('stop', 'Stop this run')}`);
+  const at = screenNo, toStore = run.way === TO_STORE, off = offSeason();
+  const here = run.bins.filter(b => b.location_code === run.from && b.status === 'Active').sort(runOrder);
+  const row = (b, r, tip) => `<li><label class="check"><input type="checkbox" data-tick="${esc(b.bin_no)}"${run.picks[b.bin_no] ? ' checked' : ''}><span>${runWhat(b)}${r?.asked_bins.includes(b.bin_no) ? '<em class="ok">Asked for</em>' : ''}${tip ? `<em class="going">${esc(tip === SWAP ? toStore ? 'Swap: older, bring it back' : 'Swap: for an older one' : tip)}</em>` : ''}${missingTag(b)}</span></label>
+    <button data-gone="${esc(b.bin_no)}" aria-label="Bin ${esc(b.bin_no)} is not here">Not here</button></li>`;
+  const some = (key, bins, r, n) => {
+    const all = runOpen.has(`all${key}`), show = bins.filter((b, i) => all || i < n || run.picks[b.bin_no]);
+    return `<ul class="list">${show.map(b => row(b, r)).join('')}</ul>${show.length < bins.length ? button('', `Show all ${bins.length}`).replace('id=""', `data-all="${key}"`) : ''}`;
+  };
+  const bar = () => {
+    const n = Object.keys(run.picks).length, g = Object.keys(run.gone).length;
+    $('#check').textContent = n ? `Check ${plural(n, 'bin')}` : g ? `Go on with ${g} not here` : 'Pick bins to go on';
+    $('#check').disabled = !n && !g;
+    for (const { r, mine } of runRequests()) { const el = $(`[data-have="${r.id}"]`); if (el) el.innerHTML = mine.length ? `<em class="ok">${mine.length}${r.how_many ? ` of ${Math.max(r.how_many - r.moved_bins.length, 0)}` : ''} chosen</em>` : ''; }
+  };
+  const draw = () => {
+    const left = here.filter(b => !run.gone[b.bin_no]), seen = new Set(left.map(b => b.bin_no)), tips = Object.keys(run.picks).filter(n => run.picks[n].tip), extra = Object.keys(run.picks).filter(n => !seen.has(n) && !run.picks[n].tip);
+    $('#extra').innerHTML = `${tips.length ? `<h2>Suggested</h2><ul class="list">${tips.map(n => row(fixed(n), null, run.picks[n].tip)).join('')}</ul>${button('notips', 'Clear the suggestions')}` : ''}${extra.length ? `<h2>Also on this run</h2><ul class="list">${extra.map(n => row(fixed(n)).replace(/<button data-gone.*<\/button>/s, '')).join('')}</ul>` : ''}${
+      Object.keys(run.gone).length ? `<h2>Not here</h2><ul class="list">${Object.entries(run.gone).map(([n, g]) => `<li><span><b>${esc(n)}</b> ${esc(runBin(n)?.subcategory)}<small>${GONE[g.what]}${g.to ? `: ${esc(placeName(g.to))}` : ''}</small></span><button data-undo="${esc(n)}">Undo</button></li>`).join('')}</ul>` : ''}`;
+    const asks = run.requests.filter(r => r.direction === run.way);
+    $('#asks').innerHTML = asks.length ? `<h2>Staff asked for</h2>${asks.map(r => {
+      const fits = left.filter(b => askFits(r, b)).sort((a, b) => r.asked_bins.includes(b.bin_no) - r.asked_bins.includes(a.bin_no)), kind = r.subcategory_id || r.season || r.asked_bins.length;
+      return `<div class="card"><strong>${askTitle(r)}</strong><div class="reqlines">${askLines(r)}</div><div data-have="${r.id}"></div>${!kind ? '' : fits.length ? '' : `<p class="muted">The app shows none at ${esc(shortPlace(run.from))}.</p>`}</div>${kind && fits.length ? some(`r${r.id}`, fits, r, 4) : ''}`;
+    }).join('')}` : '';
+    const swaps = toStore ? [] : runSwaps(), openSwaps = runOpen.has('swaps');
+    $('#swaps').innerHTML = swaps.length ? `<h2>First in, first out</h2><button type="button" class="fold kind" id="swapfold" aria-expanded="${openSwaps}"><b>Swap for older bins<small>${plural(swaps.length, 'subcategory').replace('subcategorys', 'subcategories')} with older ones at ${esc(shortPlace(run.to))}</small></b><span>${openSwaps ? '▴' : '▾'}</span></button>${
+      openSwaps ? `<p class="muted">Take the newest from here and bring back the same number of the oldest. This doesn't free up any room.</p><ul class="list">${swaps.map(x => `<li><label for="sw${x.id}"><b>${esc(x.name)}</b><small>Oldest there ${showDate(x.old[0].packed_on)}</small><small>Newest here ${showDate(x.here[0].packed_on)}</small><small>Up to ${x.most} to swap</small></label><input class="qty" id="sw${x.id}" data-swap="${x.id}" inputmode="numeric" maxlength="2" value="${x.now || ''}" placeholder="0"></li>`).join('')}</ul>` : ''}` : '';
+    const test = kindTest(runList), kind_ = test && left.filter(test);
+    $('#kindlist').innerHTML = !kind_ ? '' : kind_.length ? `<p class="muted">${plural(kind_.length, 'bin')}, ${toStore ? 'First Out and oldest' : 'newest'} first</p>${some('kind', kind_, null, 20)}` : '<p class="note warn">None here.</p>';
+    const groups = [...new Set(left.map(b => b.subcategory_id))].map(id => { const bins = left.filter(b => b.subcategory_id === id);
+      return { id, bins, name: bins[0].subcategory, season: bins[0].season, there: run.bins.filter(b => b.status === 'Active' && b.location_code === run.to && b.subcategory_id === id).length }; });
+    // Out of season goes to storage first; in season comes back first. Special "Storage" kinds last when coming back.
+    const late = g => g.season === off ? 1 : g.season === 'Storage' ? 2 : 0;
+    groups.sort((a, b) => toStore ? late(a) - late(b) || a.there - b.there || b.bins.length - a.bins.length : (b.season === off) - (a.season === off) || b.bins.length - a.bins.length || a.name.localeCompare(b.name));
+    let head = '';
+    $('#groups').innerHTML = groups.length ? groups.map(g => {
+      const isOff = g.season === off, title = toStore ? (late(g) ? 'Out of season and other' : 'In season, fewest in the Back Room first') : isOff ? `Out of season: ${off}` : 'Everything else, most bins first';
+      const h = title === head ? '' : `<h2>${head = title}</h2>`, open = runOpen.has(`g${g.id}`);
+      return `${h}<button type="button" class="fold kind" data-group="${g.id}" aria-expanded="${open}"><b>${esc(g.name)}<small>${esc(shortPlace(run.from))}: ${g.bins.length} · ${esc(shortPlace(run.to))}: ${g.there}</small></b><span>${open ? '▴' : '▾'}</span></button>${open ? some(`g${g.id}`, g.bins, null, 10) : ''}`;
+    }).join('') : `<p class="note warn">The app shows no full bins at ${esc(placeName(run.from))}. You can still type bin numbers.</p>`;
+    document.querySelectorAll('[data-tick]').forEach(c => { c.onchange = () => {
+      const n = c.dataset.tick;
+      if (c.checked) run.picks[n] = { ok: false };
+      else if (run.picks[n]?.fix && !confirm(`Take bin ${n} off the list? Your correction is lost.`)) { c.checked = true; return; }
+      else delete run.picks[n];
+      document.querySelectorAll(`[data-tick="${n}"]`).forEach(x => { x.checked = c.checked; });
+      keepRun(); bar();
+    }; });
+    document.querySelectorAll('[data-gone]').forEach(b => { b.onclick = () => runGone(b.dataset.gone, scrollY); });
+    document.querySelectorAll('[data-undo]').forEach(b => { b.onclick = () => { delete run.gone[b.dataset.undo]; keepRun(); draw(); }; });
+    const flip = key => { runOpen.has(key) ? runOpen.delete(key) : runOpen.add(key); draw(); };
+    if ($('#swapfold')) $('#swapfold').onclick = () => flip('swaps');
+    if ($('#notips')) $('#notips').onclick = () => { for (const n of tips) if (!run.picks[n]?.fix) delete run.picks[n]; else delete run.picks[n].tip; $('#said').innerHTML = ''; keepRun(); draw(); };
+    document.querySelectorAll('[data-swap]').forEach(i => { i.onchange = () => {
+      const x = swaps.find(s => s.id === Number(i.dataset.swap)), n = Math.min(Number(i.value.replace(/\D/g, '')) || 0, x.most);
+      x.here.forEach(b => { if (run.picks[b.bin_no]?.tip === SWAP && !run.picks[b.bin_no].fix) delete run.picks[b.bin_no]; });
+      const have = x.here.filter(b => run.picks[b.bin_no]?.tip === SWAP).length;
+      x.here.filter(b => !run.picks[b.bin_no]).slice(0, Math.max(n - have, 0)).forEach(b => { run.picks[b.bin_no] = { ok: false, tip: SWAP }; });
+      const y = i.getBoundingClientRect().top;
+      keepRun(); draw(); scrollBy(0, ($(`[data-swap="${x.id}"]`)?.getBoundingClientRect().top ?? y) - y);
+      toast(n ? `${plural(n, 'bin')} to swap` : 'No swap');
+    }; });
+    document.querySelectorAll('[data-group]').forEach(b => { b.onclick = () => flip(`g${b.dataset.group}`); });
+    document.querySelectorAll('[data-all]').forEach(b => { b.onclick = () => flip(`all${b.dataset.all}`); });
+    bar();
+  };
+  wireRunAdd(() => { if (at === screenNo) draw(); else runChoose(); });
+  $('#kind').onchange = ev => { runList = ev.target.value; runOpen.delete('allkind'); draw(); };
+  $('#suggest').onclick = () => {
+    const n = Number($('#howmany').value.replace(/\D/g, ''));
+    if (!n) { $('#said').innerHTML = problem('Type how many bins first.'); return; }
+    $('#howmany').blur();
+    const got = suggestRun(n);
+    $('#said').innerHTML = `<p class="note ${got < n ? 'warn' : 'good'}">${got < n ? `Only ${got} found${toStore ? '' : ' without taking the last bin of a subcategory or a First Out bin'}. Add others yourself if you like.` : got > n ? `You already chose ${got}.` : `${plural(got, 'bin')} on your list.`} Untick any that are hard to reach and pick another.</p>`;
+    keepRun(); draw();
+  };
+  $('#check').onclick = () => runCheck();
+  $('#reload').onclick = ev => busy(ev.currentTarget, async () => {
+    const got = await readRun();
+    if (at !== screenNo) return;
+    const said = takeBins(got.bins, true);
+    run.requests = got.requests; run.at = got.at;
+    keepRun(); runChoose(0, said.length ? `<div class="note warn">${said.map(esc).join('<br>')}</div>` : ''); toast('List loaded');
+  });
+  $('#stop').onclick = () => { if (confirm('Stop this run? Your list is cleared and nothing is moved.')) { run = null; keepRun(); home(); } };
+  draw();
+  if (y) scrollTo(0, y);
+}
+
+function runGone(no, y) {
+  start(`Bin ${no} not here`, `<div class="card">${runWhat(fixed(no))}<br><small class="muted">The app has it in ${esc(placeName(run.from))}.</small></div>
+    ${radios('fate', 'What happened to it?', [{ value: 'Empty', text: 'Emptied to the floor' }, { value: 'moved', text: 'Somewhere else' }, { value: 'unsure', text: 'Not sure' }])}
+    <div id="where" hidden>${radios('to', 'Where is it?', binPlaces().filter(l => l.code !== run.from).map(l => ({ value: l.code, text: l.name.replace('Offsite Storage', 'Offsite') })))}</div>
+    <p class="muted" id="unsure" hidden>Nothing changes, but the bin is marked “Couldn't find it” until someone logs, moves or counts it.</p>
+    <div id="problem"></div><button class="go" id="save">Put it on my list</button><p class="muted">It is saved together with the rest of the run.</p>`);
+  setBack(() => runChoose(y));
+  document.querySelectorAll('input[name=fate]').forEach(r => { r.onchange = () => { $('#where').hidden = picked('fate') !== 'moved'; $('#unsure').hidden = picked('fate') !== 'unsure'; }; });
+  $('#save').onclick = () => {
+    const what = picked('fate'), to = picked('to');
+    if (!what) return showProblem(new Error('Please pick what happened.'));
+    if (what === 'moved' && !to) return showProblem(new Error('Please pick where it is.'));
+    run.gone[no] = what === 'moved' ? { what, to } : { what };
+    delete run.picks[no];
+    keepRun(); runChoose(y);
+  };
+}
+
+// The details on the label win. The correction waits on the phone and is saved with the run.
+function runFix(no, after) {
+  const was = runBin(no), full = was?.status === 'Active', old = run.picks[no], b = was ? fixed(no) : {};
+  start(`${full ? 'Fix' : 'Add'} bin ${no}`, `<div id="rest"><p class="muted">Copy what is written on the bin. It is saved together with the rest of the run.</p>${detailFields(b, false)}<div id="refilled"></div>
+    <div id="problem"></div><button class="go" id="save">Done, back to the list</button></div>`);
+  setBack(after);
+  wireDetails();
+  if (!full && !old?.fix) $('#date').value = '';   // the date on the label, not today
+  const ask = on => { const newer = full && $('#date').value > was.packed_on;
+    if (newer !== !!$('#again')) $('#refilled').innerHTML = newer ? `<label class="check"><input type="checkbox" id="again"${on ? ' checked' : ''}> The bin was emptied and refilled</label>` : ''; };
+  $('#date').onchange = () => ask(false);
+  ask(old?.how === 'refill');
+  $('#save').onclick = () => {
+    let d;
+    try { d = details(no, b, was?.location_code || run.from); } catch (e) { return showProblem(e); }
+    if (d.p_packed_on > today()) return showProblem(new Error('The date can\'t be in the future.'));
+    delete d.p_bin_no;
+    const same = full && d.p_subcategory_id === was.subcategory_id && d.p_label_color === was.label_color && d.p_packed_on === was.packed_on && d.p_first_out === was.first_out
+      && d.p_notes.trim() === (was.notes || '') && [...(d.p_labels || [])].sort().join() === [...(was.labels || [])].sort().join();
+    if (!was) run.bins.push({ bin_no: no, status: 'None', location_code: null, updated_at: null });
+    run.picks[no] = same ? { ok: true } : { ok: true, how: !full ? 'fill' : $('#again')?.checked ? 'refill' : 'edit', fix: d };
+    if (old?.tip) run.picks[no].tip = old.tip;
+    delete run.gone[no];
+    unsaved = null;
+    keepRun(); after(); toast(`Bin ${no} ${same ? 'matches' : 'corrected'}`);
+  };
+}
+
+function runCheck(note = '', y = 0) {
+  section = 'home';
+  const sent = !!run.sent;
+  start('Check and save', `${note}${runBanner()}${sent ? '<p class="note warn">Waiting to save. The signal dropped while saving, so the list is locked until it goes through. Nothing gets moved twice.</p>'
+    : `<p class="muted">Compare each bin with its label. Tap <b>Matches</b>, or <b>Fix</b> if something is different.</p>`}
+    <div id="rows"></div>${sent ? '' : runAddField}<div id="goners"></div><div id="asks"></div>${sent ? '' : dateField('Date moved', run.on || today())}
+    <div class="savebar"><div id="problem"></div><button class="go" id="save"></button></div>${sent ? '' : button('more', 'Back to choosing bins')}`);
+  setBack(sent ? home : runChoose);
+  const at = screenNo, toStore = run.way === TO_STORE;
+  const draw = () => {
+    const picks = Object.keys(run.picks), n = picks.length, open = picks.filter(x => !run.picks[x].ok).length, g = Object.entries(run.gone);
+    $('#rows').innerHTML = n ? `<ul class="list checks">${picks.map(no => { const p = run.picks[no], b = fixed(no);
+      return `<li><span>${runWhat(b)}${b.location_code && b.location_code !== run.from ? `<small>The app had it in ${esc(b.location)}</small>` : ''}${p.ok ? `<em class="ok">✓ ${p.fix ? 'Corrected' : 'Matches'}</em>` : ''}${missingTag(b)}</span>${sent ? '' :
+        `<div>${p.ok ? '' : `<button class="yes" data-ok="${esc(no)}">Matches</button>`}<button data-fix="${esc(no)}">Fix</button><button class="x" data-drop="${esc(no)}" aria-label="Take bin ${esc(no)} off the list">✕</button></div>`}</li>`; }).join('')}</ul><br>` : '';
+    $('#goners').innerHTML = g.length ? `<h2>Not here</h2><ul class="list">${g.map(([no, x]) => `<li><span><b>${esc(no)}</b> ${esc(runBin(no)?.subcategory)}<small>${GONE[x.what]}${x.to ? `: ${esc(placeName(x.to))}` : ''}</small></span></li>`).join('')}</ul><br>` : '';
+    const asks = runRequests();
+    $('#asks').innerHTML = asks.length ? `<h2>Requests</h2><p class="muted">Tick the ones that are finished.</p><ul class="list">${asks.map(({ r, mine, done }) => `<li><label class="check"><input type="checkbox" data-done="${r.id}"${done ? ' checked' : ''}${sent ? ' disabled' : ''}><span><b>${askTitle(r)}</b>${askLines(r)}<small>${
+      mine.length ? `On this run: ${mine.map(esc).join(', ')}` : 'No bins for this on the run'}</small></span></label></li>`).join('')}</ul><br>` : '';
+    $('#save').textContent = sent ? 'Try saving again' : n ? `Move ${plural(n, 'bin')} to ${shortPlace(run.to)}` : 'Save';
+    $('#save').disabled = !n && !g.length;
+    $('#problem').innerHTML = open && !sent ? `<p class="muted" style="margin:0 0 8px">${open} of ${n} not checked yet</p>` : '';
+    document.querySelectorAll('[data-ok]').forEach(b => { b.onclick = () => { run.picks[b.dataset.ok].ok = true; keepRun(); draw(); }; });
+    document.querySelectorAll('[data-fix]').forEach(b => { b.onclick = () => { const back = scrollY; runFix(b.dataset.fix, () => runCheck('', back)); }; });
+    document.querySelectorAll('[data-drop]').forEach(b => { b.onclick = () => { const no = b.dataset.drop; if (run.picks[no].fix && !confirm(`Take bin ${no} off the list? Your correction is lost.`)) return; delete run.picks[no]; keepRun(); draw(); }; });
+    document.querySelectorAll('[data-done]').forEach(c => { c.onchange = () => { run.done[c.dataset.done] = c.checked; keepRun(); }; });
+  };
+  if (!sent) {
+    wireRunAdd(() => { if (at === screenNo) draw(); else runCheck(); });
+    $('#date').onchange = () => { run.on = $('#date').value === today() ? null : $('#date').value; keepRun(); };
+    $('#more').onclick = () => runChoose();
+  }
+  $('#save').onclick = ev => {
+    const open = Object.values(run.picks).filter(p => !p.ok).length;
+    if (!sent && open && !confirm(`${open === 1 ? '1 bin isn\'t' : `${open} bins aren't`} checked against the label yet. Save anyway?`)) return;
+    busy(ev.currentTarget, async () => {
+      if (!run.sent) {
+        const nos = [...Object.keys(run.picks), ...Object.keys(run.gone)];
+        let fresh;
+        try { fresh = await api.read('bins_now', `bin_no=in.(${nos.join(',')})`); }
+        catch (e) { throw e.offline ? new Error('No signal yet, so nothing is saved. Your list is safe on this phone. Try again when you have a signal.') : e; }
+        if (at !== screenNo) return;
+        const said = takeBins(fresh, false);
+        if (said.length) { keepRun(); return runCheck(`<div class="note warn">Nothing is saved yet.<br>${said.map(esc).join('<br>')}</div>`); }
+        const seen = no => ({ no, seen: runBin(no)?.updated_at ?? null });
+        run.body = { p_key: run.key, p_from: run.from, p_to: run.to, p_on: run.on || today(), p_bins: Object.entries(run.picks).map(([no, p]) => ({ ...seen(no), how: p.how ?? null, fix: p.fix ?? null })),
+          p_gone: Object.entries(run.gone).map(([no, g]) => ({ ...seen(no), ...g })), p_requests: runRequests().filter(x => x.mine.length || x.done).map(({ r, mine, done }) => ({ id: r.id, bins: mine, done })) };
+        run.sent = true; keepRun();   // before it goes out: the phone may close the app before an answer comes
+      }
+      let answer;
+      try { answer = await api.run('save_run', run.body); }
+      catch (e) {
+        if (!e.offline && !e.signedOut && !(e.status >= 500)) { run.sent = false; run.key = newKey(); keepRun(); if (at === screenNo) runCheck(`<div class="note bad" role="alert">Nothing was saved. ${esc(e.message)}</div>`); return; }
+        if (e.signedOut) throw e;
+        if (at === screenNo) runCheck();
+        toast('Not saved yet. Try again with a better signal.');
+        return;
+      }
+      const did = run;
+      run = null; runOpen = new Set(); keepRun();
+      if (at === screenNo) runDone(did, answer);
+    });
+  };
+  draw();
+  if (y) scrollTo(0, y);
+}
+
+function runDone(did, answer) {
+  const swaps = {};
+  if (did.way !== TO_STORE) for (const [no, p] of Object.entries(did.picks)) if (p.tip === SWAP) { const id = p.fix?.p_subcategory_id ?? did.bins.find(b => b.bin_no === no).subcategory_id; swaps[id] = (swaps[id] || 0) + 1; }
+  const back = Object.values(swaps).reduce((a, n) => a + n, 0);
+  const finished = did.body.p_requests.filter(r => r.done && !answer.closed.includes(r.id)).length, site = did.way === TO_STORE ? did.from : did.to;
+  start('Saved', `<p class="note good" role="status">Saved. ${answer.moved ? `${plural(answer.moved, 'bin')} moved to ${esc(placeName(did.to))}.` : 'No bins were moved.'}${
+      did.body.p_gone.length ? ` ${plural(did.body.p_gone.length, 'bin')} recorded as not here.` : ''}${finished ? ` ${plural(finished, 'request')} done.` : ''}</p>
+    ${lateNote('Moved', answer.late)}${answer.closed.length ? `<p class="note warn">${plural(answer.closed.length, 'request')} had already been closed by someone else.</p>` : ''}
+    <div id="problem"></div>${did.way === TO_STORE ? '' : `${button('back2', `Bring bins back from ${esc(shortPlace(site))}`, 'go')}<p class="muted">${back ? `The ${plural(back, 'older bin')} to swap ${back === 1 ? 'is' : 'are'} put on the list for you. ` : ''}Loads the list while you have a signal, before you go in.</p>`}
+    ${button('fin', 'Done', did.way === TO_STORE ? 'go' : 'plain')}`);
+  setBack(home);
+  $('#fin').onclick = home;
+  if ($('#back2')) $('#back2').onclick = ev => busy(ev.currentTarget, () => beginRun(TO_STORE, site, swaps));
+}
+
 // ---------------------------------------------------------------- empty bin
 function emptyBin(no, note = '') {
   start('Empty bin', `${note}${binField}<div id="rest"></div>`);
@@ -1403,7 +1828,7 @@ function wireFind(at, from) {
       const sum = !here ? `<b>${plural(all.length, 'full bin')}</b> everywhere, oldest first<br>${spread}`
         : `<b>${bins.length ? plural(bins.length, 'full bin') : 'No full bins'} at ${here}</b>${bins.length ? ', oldest first' : ''}${now.kind || now.label ? `<br>${all.length} everywhere${all.length ? ` (${spread})` : ''}` : ''}`;
       box.innerHTML = all.length ? `<p class="muted">${sum}</p>${!bins.length ? '' : `<ul class="list">${bins.map(b =>
-        `<li><span><b>${esc(b.bin_no)}</b> ${esc(b.subcategory)}<small>${esc(b.location || 'No location')} · packed ${showDate(b.packed_on)}</small></span><button data-open="${esc(b.bin_no)}">Open</button></li>`).join('')}</ul>`}`
+        `<li><span><b>${esc(b.bin_no)}</b> ${esc(b.subcategory)}<small>${esc(b.location || 'No location')} · packed ${showDate(b.packed_on)}</small>${missingTag(b)}</span><button data-open="${esc(b.bin_no)}">Open</button></li>`).join('')}</ul>`}`
         : `<p class="muted">No full bins ${now.label ? 'with this label' : now.kind ? 'of this kind' : 'yet'}${now.kind || now.label ? ' anywhere' : ''}.</p>`;
       box.querySelectorAll('[data-open]').forEach(o => { o.onclick = () => editBin(o.dataset.open, { ...now, y: scrollY }); });
       if (y) scrollTo(0, y);
@@ -1709,7 +2134,7 @@ function account() {
   if ($('#staff')) { $('#staff').onclick = staff; $('#perbin').onclick = itemsPerBin; $('#sites').onclick = siteNames; if ($('#labels')) $('#labels').onclick = labelList; }
   wireEye();
   $('#f').onsubmit = ev => { ev.preventDefault(); busy($('.go'), async () => { await api.changePassword($('#pw').value); toast('Password changed'); account(); }); };
-  $('#out').onclick = async () => { await api.signOut(); me = null; signIn(); };
+  $('#out').onclick = async () => { await api.signOut(); store(LAST, null); me = run = null; signIn(); };
 }
 const ROLE = { owner: 'Admin', staff: 'Staff' };
 // Admins only (the database calls them owner): who can use the app. Invites and new passwords go out as a link the admin texts.
@@ -1872,4 +2297,18 @@ const practice = location.hostname === '127.0.0.1' && new URLSearchParams(locati
 if (practice) { api = await (await import('../tests/practice-api.js')).practiceApi(); joinCode() !== undefined ? join(joinCode()) : signIn(); }
 else if (!cfg.supabaseUrl || !cfg.publishableKey) start('Backstock Manager', problem('This copy of the app is not connected to a database yet.'), false);
 else { api = supabaseApi(cfg); joinCode() !== undefined ? join(joinCode()) : enter(); }
+// Keeps one complete copy of this version on the phone, so the app can open without a signal (sw.js hands it out)
+async function keepCopy() {
+  await navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' });
+  const name = `bsm-app-${VERSION}`, page = new URL('kept-page', document.baseURI).href, c = await caches.open(name);
+  if (!await c.match(page)) {
+    const html = await fetch(`${location.pathname}?keep=${Date.now()}`, { cache: 'no-store' });
+    const copy = html.clone();
+    if (!html.ok || !(await html.text()).includes(`js/app.js?v=${VERSION}"`)) return;   // a newer version is already out
+    await c.addAll([...['css/app.css', 'js/config.js', 'js/app.js', 'js/api.js', 'js/photos.js'].map(f => `${f}?v=${VERSION}`), 'logo.png?v=1', 'mark.png?v=1', 'icon.png?v=2']);
+    await c.put(page, copy);   // last: this marks the copy as complete
+  }
+  for (const n of await caches.keys()) if (/^bsm-app-\d+$/.test(n) && n !== name) await caches.delete(n);
+}
+if (!practice && navigator.serviceWorker && window.caches) keepCopy().catch(() => {});   // no signal: next time
 addEventListener('hashchange', () => { if (joinCode() !== undefined) location.reload(); });
