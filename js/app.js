@@ -1,5 +1,5 @@
-import { supabaseApi } from './api.js?v=51';   // raise v here, on the next line and in index.html with every update
-import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=51';
+import { supabaseApi } from './api.js?v=52';   // raise v here, on the next line and in index.html with every update
+import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=52';
 
 const cfg = window.BSM_CONFIG;
 const $ = (s, el = document) => el.querySelector(s);
@@ -210,7 +210,7 @@ async function enter() {
     store(LAST, { user: api.userId(), me, lists });
     home();
   } catch (e) {
-    if (e.offline && waiting) { ({ me, lists } = last); runHome(); toast('No signal. Your list is on this phone.'); return; }
+    if ((e.offline || e.paused) && waiting) { ({ me, lists } = last); runHome(); toast(e.paused ? 'The database is paused. Your list is on this phone.' : 'No signal. Your list is on this phone.'); return; }
     if (e.signedOut) return signIn(e.message);
     if (!main.querySelector('#f')) {
       start('Backstock Manager', `${problem(e.message)}<button class="go" id="again">Try again</button>`, false);

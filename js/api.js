@@ -1,4 +1,8 @@
 /* Talks to Supabase: sign-in, reading lists and bins, and the bin actions. No outside libraries. */
+// Nothing came back. If the app's own website does answer, the signal is fine and it is the database that is silent.
+const siteAnswers = () => fetch(`${location.pathname}?check=${Date.now()}`, { method: 'HEAD', cache: 'no-store', signal: AbortSignal.timeout?.(3000) }).then(r => r.ok, () => false);
+const PAUSED = 'The database is paused, so nothing can be loaded or saved. An admin needs to open the project in Supabase and press Resume project.';
+const SILENT = 'The database isn\'t answering. Wait a minute, then check the bin before trying again. If this keeps happening, an admin should look in Supabase: the project may be paused.';
 export function supabaseApi({ supabaseUrl, publishableKey, env }) {
   const KEY = `bsm-session-${env}`;
   let session = null;
@@ -20,8 +24,9 @@ export function supabaseApi({ supabaseUrl, publishableKey, env }) {
         body: picture instanceof Blob ? picture : body === undefined ? undefined : JSON.stringify(body),
       });
     } catch {
-      throw Object.assign(new Error('No connection. Check your signal, then check the bin before trying again.'), { offline: true });
+      throw Object.assign(new Error(await siteAnswers() ? SILENT : 'No connection. Check your signal, then check the bin before trying again.'), { offline: true });
     }
+    if (r.status === 540) throw Object.assign(new Error(PAUSED), { status: 540, paused: true });   // Supabase's own number for a paused project
     if (picture === true && r.ok) return r.blob();
     const text = await r.text();
     let data = null;
