@@ -1,5 +1,5 @@
-import { supabaseApi } from './api.js?v=47';   // raise v here, on the next line and in index.html with every update
-import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=47';
+import { supabaseApi } from './api.js?v=48';   // raise v here, on the next line and in index.html with every update
+import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=48';
 
 const cfg = window.BSM_CONFIG;
 const $ = (s, el = document) => el.querySelector(s);
@@ -733,6 +733,20 @@ async function binFacts(facts, numbers) {
   need.forEach(n => facts.set(n, { bin: bins.find(b => b.bin_no === n) || null, events: events.filter(e => e.bin_no === n) }));
 }
 
+// Staff check off a line on the paper once it is in the app, so a half-full sheet can be scanned every day (owner, 2026-12-26).
+// The check mark is believed, but every one is compared with the bin's history. Any likely reading of the number or date will do.
+function hasLine(v, facts) {
+  const dates = [v.date, ...(v.date_options || [])].filter(Boolean), on = d => !dates.length || dates.includes(d), since = d => !dates.length || dates.some(x => d >= x);
+  return [...new Set([v.bin, ...(v.bin_options || [])])].some(no => {
+    const { bin: b, events = [] } = facts.get(no) || {};
+    if (!b) return false;
+    if (v.action === 'counted' && v.empty) return b.status === 'Empty';
+    if (v.action === 'filled' || v.action === 'counted') return (b.packed_on && on(b.packed_on)) || events.some(e => e.kind === 'filled' && on(e.happened_on));
+    if (v.action === 'emptied') return events.some(e => e.kind === 'emptied' && since(e.happened_on));
+    return events.some(e => e.kind === (v.action || e.kind) && (!v.location || e.to_name === siteName(v.location)) && since(e.happened_on));
+  });
+}
+
 // Goes through the lines in date order, keeping track of what each bin would hold by then.
 // Each line gets one of: out (why it won't be saved), ask (a question), or neither (ready). notes = what was assumed.
 function checkSheet(lines, facts) {
@@ -823,6 +837,11 @@ function checkSheet(lines, facts) {
     const ask = (text, ...options) => { r.ask ||= { text, options }; };
     if (v.crossed_out) { r.out = 'Crossed out on the sheet'; continue; }
     if (v.skip) { r.out = 'Left out'; r.back = true; continue; }
+    if (v.checked && !v.ok.includes('unchecked')) {
+      if (hasLine(v, facts)) r.out = 'Checked off on the paper, and in the app';
+      else ask('This line is checked off on the paper, but the app has no record of it. Should it go in?', allow('Yes, put it in the app', 'unchecked'), leave('No, leave this line out'));
+      continue;
+    }
     if (!/^\d{3,4}$/.test(v.bin || '') || doubt('bin')) {
       ask('Which bin number is this?', ...(v.bin_options || (v.bin ? [v.bin] : [])).map(n => say(n, sure('bin', n)))); continue;
     }
@@ -947,13 +966,18 @@ function reviewSheet(sheet, note = '') {
     const what = ({ v }) => `<b>${esc(v.bin || '?')}</b> ${v.action === 'counted' ? (v.empty ? 'Empty' : 'Full') : DID[v.action] || ''}${v.action === 'moved' ? ` to ${esc(siteName(v.location))}` : ''}`;
     const about = ({ v }) => `${v.empty ? esc(siteName(v.location)) : showDate(v.date)}${full(v) ? ` · ${esc(subOf(v.subcategory_id)?.name || '')}<br><i class="dot" style="background:${COLORS[v.label_color] || 'none'}"></i>${esc(v.label_color)} · ${esc(siteName(v.location))}${
       [v.first_out ? '⭐ First Out' : '', ...v.labels, v.notes].filter(Boolean).map(t => ` · ${esc(t)}`).join('')}` : ''}`;
-    $('#sheet').innerHTML = `${message}
+    // what became of the lines staff had checked off on the paper
+    const checked = rows.filter(r => r.v.checked && !r.v.crossed_out), skipped = checked.filter(r => /^Checked off/.test(r.out)).length, unknown = checked.filter(r => r.ask && !r.v.ok.includes('unchecked')).length;
+    const others = rows.length - checked.length, are = n => (n === 1 ? 'is' : 'are');
+    const told = checked.length ? `<p class="note${unknown ? '' : ' good'}" id="told"><b>${plural(checked.length, 'line')} checked off on the paper.</b> ${skipped ? `${skipped === checked.length ? (skipped === 1 ? 'It is' : 'All are') : `${skipped} ${are(skipped)}`} in the app already, so skipped. ` : ''}${
+      unknown ? `The app has no record of ${unknown}, so it asks below. ` : ''}${others ? `${plural(others, 'other line')} on the sheet.` : 'Nothing else on the sheet.'}</p>` : '';
+    $('#sheet').innerHTML = `${message}${told}
       ${asks.length ? `<p class="note warn" role="status">${asks.length} question${asks.length === 1 ? '' : 's'} left, in date order. ${ready.length} line${ready.length === 1 ? ' is' : 's are'} fine so far.</p>` : ''}
       ${asks.map((r, i) => `<section class="card ask">${r.ask.page ? '' : paperLine(r.l)}<p><b>${esc(r.ask.text)}</b></p>
         ${r.ask.options.map((o, j) => `<button type="button" class="plain" data-ask="${i}" data-pick="${j}">${esc(o.text)}</button>`).join('')}
         ${r.ask.page === 'date' ? `<input type="date" max="${today()}" aria-label="Date of the storage run"><button type="button" class="plain" data-day="${i}">Use this date</button>` : ''}
         ${r.ask.page ? '</section>' : `<div class="pair"><button type="button" class="soft" data-fix="${r.l.id}">Fix this line</button>${r.ask.options.some(o => /leave/i.test(o.text)) ? '' : `<button type="button" class="soft" data-drop="${r.l.id}">Leave it out</button>`}</div></section>`}`).join('')}
-      ${asks.length ? '' : `<p class="muted">${ready.length ? 'Look this over. Nothing has changed in the bins yet.' : 'No lines to save. You can throw this sheet away.'}</p>
+      ${asks.length ? '' : `<p class="muted">${ready.length ? 'Look this over. Nothing has changed in the bins yet.' : rows.length && rows.every(r => /in the app$|^Already entered$|^Crossed out/.test(r.out)) ? 'Everything on this sheet is already in the app. You can throw this photo away.' : 'No lines to save. You can throw this sheet away.'}</p>
         ${ready.length ? `<h2>Will be saved (${ready.length})</h2><ul class="list">${ready.map(r => `<li>${icon(KIND_ICON[r.v.action])}<span>${what(r)}<small>${about(r)}</small>${r.notes.map(n => `<small class="assumed">${esc(n)}</small>`).join('')}</span>
           <button data-fix="${r.l.id}">Fix</button><button class="x" data-drop="${r.l.id}" aria-label="Leave out bin ${esc(r.v.bin)}">✕</button></li>`).join('')}</ul>` : ''}`}
       ${out.length && !asks.length ? `<h2>Left out (${out.length})</h2><ul class="list">${out.map(r => `<li><span>${esc(r.l.read_as.words)}<small>${r.out}</small></span>${
@@ -1012,7 +1036,11 @@ function reviewSheet(sheet, note = '') {
         if (e.offline || e.signedOut || at !== screenNo) throw e;
         return openSheet(sheet.id, problem(e.message));   // a bin changed meanwhile: look again, and ask again if needed
       }
-      if (at === screenNo) sheetsHome(`<p class="note good" role="status">Saved. ${n} change${n === 1 ? '' : 's'} from this sheet ${n === 1 ? 'is' : 'are'} in the app.${counts.length ? ` The count for ${counts.map(siteName).join(' and ')} is still open. When every page is in, finish it under Count.` : ''}</p>`);
+      // what to check off on the paper, so the next photo of the same sheet skips these lines
+      const paper = new Map();
+      for (const { l, out: left } of rows) if (l.file_path && l.file_path !== 'made-up' && (!left || left === 'Already entered')) paper.set(l.page_no, [...(paper.get(l.page_no) || []), l.read_as.number || l.line_no]);
+      const marks = [...paper].sort((a, b) => a[0] - b[0]).map(([p, nos]) => `${paper.size > 1 ? `page ${p}, ` : ''}line${nos.length === 1 ? '' : 's'} ${nos.sort((a, b) => a - b).join(', ')}`).join('; ');
+      if (at === screenNo) sheetsHome(`<p class="note good" role="status">Saved. ${n} change${n === 1 ? '' : 's'} from this sheet ${n === 1 ? 'is' : 'are'} in the app.${counts.length ? ` The count for ${counts.map(siteName).join(' and ')} is still open. When every page is in, finish it under Count.` : ''}</p>${marks ? `<p class="note"><b>Now check them off on the paper</b>, left of the bin number: ${marks}. The next photo of this sheet skips them.</p>` : ''}`);
     });
   };
   draw(note);
@@ -1049,11 +1077,11 @@ function fixLine({ l, v }, keep, back) {
     if (!action) throw new Error('Please pick what happened.');
     if (action === 'empty') {
       if (!picked('loc')) throw new Error('Please pick a location.');
-      await keep(l, { ...v, bin, empty: true, location: picked('loc'), unsure: [], ok: [], skip: false, crossed_out: false });
+      await keep(l, { ...v, checked: false, bin, empty: true, location: picked('loc'), unsure: [], ok: [], skip: false, crossed_out: false });
       if (at === screenNo) back();
       return;
     }
-    const n = { ...v, bin, action, empty: false, date: $('#date').value, unsure: [], ok: [], skip: false, crossed_out: false };
+    const n = { ...v, checked: false, bin, action, empty: false, date: $('#date').value, unsure: [], ok: [], skip: false, crossed_out: false };
     if (!n.date) throw new Error('Please enter the date.');
     if (n.date > today()) throw new Error('The date can\'t be in the future.');
     if (action === 'filled' || action === 'counted') {
