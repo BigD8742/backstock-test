@@ -91,7 +91,7 @@ export async function pdfPages(file, most, tell = () => {}) {
 // iPhones sometimes close a web page while the camera is open, so each page is kept here until it has been sent.
 function store(mode, work) {
   return new Promise((done, fail) => {
-    const open = indexedDB.open('bsm-photos', 1);
+    const open = indexedDB.open(window.BSM_CONFIG?.env === 'live' ? 'bsm-photos-live' : 'bsm-photos', 1);   // the test and live apps share one site
     open.onupgradeneeded = () => open.result.createObjectStore('pages', { keyPath: 'key' });
     open.onerror = () => fail(open.error);
     open.onsuccess = () => {

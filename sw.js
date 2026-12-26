@@ -1,8 +1,8 @@
-/* Lets the app open without a signal. js/app.js puts one complete copy of the app in a cache named bsm-app-<version>;
+/* Lets the app open without a signal. js/app.js puts one complete copy of the app in a cache named bsm-<test or live>-app-<version>;
    this only hands it out. The page itself comes from the internet when that works within 5 seconds, so updates still arrive. */
 const HOME = new URL('./', self.location).pathname, PAGE = new URL('./kept-page', self.location).href;
 async function kept(key) {
-  const names = (await caches.keys()).filter(n => /^bsm-app-\d+$/.test(n)).sort((a, b) => b.slice(8) - a.slice(8));
+  const names = (await caches.keys()).filter(n => /^bsm-(?:\w+-)?app-\d+$/.test(n)).sort((a, b) => b.split('-').pop() - a.split('-').pop());
   for (const n of names) {
     const c = await caches.open(n);
     if (!await c.match(PAGE)) continue;   // that copy isn't complete

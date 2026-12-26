@@ -1,5 +1,5 @@
-import { supabaseApi } from './api.js?v=50';   // raise v here, on the next line and in index.html with every update
-import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=50';
+import { supabaseApi } from './api.js?v=51';   // raise v here, on the next line and in index.html with every update
+import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=51';
 
 const cfg = window.BSM_CONFIG;
 const $ = (s, el = document) => el.querySelector(s);
@@ -20,6 +20,7 @@ const ICONS = {
   sheet: '<path d="M7 3h13l5 5v21H7z"/><path d="M20 3v5h5M11 14h10M11 19h10M11 24h6"/>',
   request: '<path d="M2 8h16v14H2zM18 13h6l6 5v4H18"/><circle cx="8" cy="23.500" r="2.500"/><circle cx="24" cy="23.500" r="2.500"/>',
   run: '<path d="M3 13L16 4l13 9v15H3z"/><path d="M10 20.500h11M17 16.500l4 4-4 4"/>',
+  backup: '<path d="M16 3v15M10 12.500l6 6 6-6"/><path d="M4 20v8h24v-8"/>',
   camera: '<path d="M4 10h6l2-4h8l2 4h6v16H4z"/><circle cx="16" cy="17.500" r="5"/>',
   home: '<path d="M4 15L16 5l12 10M7 13v14h18V13M13 27v-8h6v8"/>',
   onhand: '<path d="M5 9l11-5 11 5v14l-11 5-11-5zM5 9l11 5 11-5M16 14v14"/>',
@@ -248,11 +249,12 @@ function home() {
     ${lists.runs ? `<div class="rows one"><button data-go="run">${icon('run')}<span><b>Storage run</b><small>${going ? `<em class="going">${going.sent ? 'Waiting to save' : 'Not finished'} · ${plural(Object.keys(going.picks).length, 'bin')}</em>` : 'Plan a trip to or from storage'}</small></span></button></div>` : ''}
     ${lists.requests ? `<div class="rows one"><button data-go="requests">${icon('request')}<span><b>Bin requests</b><small id="waiting">Ask for bins, or send some to storage</small></span></button></div>` : ''}
     ${lists.sheets ? `<div class="rows one"><button data-go="sheets">${icon('sheet')}<span><b>Paper sheets</b><small>${lists.reader ? 'Take a photo, check it and save it' : 'Check a written sheet and save it'}</small></span></button></div>` : ''}
+    <div id="backupdue"></div>
     ${foldBar('latest', 'Latest changes', 'recent')}
     <div class="ed">${icon('ed')}<span><b>Ask Ed</b><small>Your inventory assistant. He moves in once counts and reports are done.</small></span></div>`, false);
   const go = { new: newBin, move: moveBins, empty: emptyBin, edit: editBin, sheets: sheetsHome, requests: requestsHome, run: runHome };
   document.querySelectorAll('[data-go]').forEach(b => { b.onclick = () => go[b.dataset.go](); });
-  waitingRequests();
+  waitingRequests(); backupDue();
   wireFold('latest', 'recent', LATEST, () => { $('#recent').innerHTML = '<p class="muted">Loading…</p>'; latestChanges(at); });
 }
 async function latestChanges(at) {
@@ -2502,23 +2504,96 @@ const binRows = bins => [['Bin', 'Status', 'Subcategory', 'Season', 'Label color
   .map(r => r.map(cell).join(',')).join('\r\n');
 async function binSpreadsheet(bins) {
   const file = new File(['\ufeff', binRows(bins)], `Bins ${today()}.csv`, { type: 'text/csv' });
+  try { await handOver(file); } catch { showProblem(new Error('The spreadsheet did not open. Please try again.')); }
+}
+
+// ---------------------------------------------------------------- backups (admins; setup file 0017)
+// The free Supabase plan keeps no backups, so an admin downloads one. Putting one back takes a step in Supabase on purpose.
+const canBackUp = () => lists.setup >= 17 && me.role === 'owner', BACKUP_DAYS = 3;
+const lastBackup = async () => (await api.read('backups', 'order=taken_at.desc&limit=1'))[0];
+const daysAgo = t => { const n = Math.round((Date.parse(today()) - Date.parse(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(t)))) / 864e5); return n < 1 ? 'today' : n === 1 ? 'yesterday' : `${n} days ago`; };
+async function backupDue() {
+  if (!canBackUp()) return;
+  const at = screenNo;
+  try {
+    const last = await lastBackup();
+    if (at !== screenNo || (last && Date.now() - new Date(last.taken_at) < BACKUP_DAYS * 864e5)) return;
+    $('#backupdue').innerHTML = `<div class="rows one"><button id="due">${icon('backup')}<span><b>Make a backup</b><small><em class="going">${last ? `Last one ${daysAgo(last.taken_at)}` : 'None yet'}</em></small></span></button></div>`;
+    $('#due').onclick = () => backups();
+  } catch (e) { if (e.signedOut) showProblem(e); }   // only a reminder: it can wait for a signal
+}
+// Hands a file to the person: the Share sheet on an iPhone, a normal download elsewhere. false = they closed the Share sheet
+async function handOver(file) {
   if (isApple() && navigator.canShare?.({ files: [file] })) {
-    try { await navigator.share({ files: [file] }); } catch (e) { if (e.name !== 'AbortError') showProblem(new Error('The spreadsheet did not open. Please try again.')); }
-    return;
+    try { await navigator.share({ files: [file] }); return true; } catch (e) { if (e.name === 'AbortError') return false; throw new Error('The file did not open. Please try again.'); }
   }
   const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  return true;
+}
+const fullBins = b => b.tables.bins.filter(x => x.status !== 'Disposed').length;
+const dayTime = t => new Date(t).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'long', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+async function backups(note = '') {
+  const at = start('Backups', `${note}<div id="last"><p class="muted">Loading…</p></div>
+    <p>A backup is one file with every bin, its history, counts, requests and lists. Keep it in OneDrive, and keep the last few. Don't share it: it has staff names in it.</p>
+    <div id="problem"></div><div id="step">${button('make', 'Make a backup', 'go')}</div>
+    <p class="muted">Sheet photos and passwords are not in it.</p>
+    <h2>If something went wrong</h2>${button('back2', 'Put a backup back')}`);
+  setBack(account);
+  $('#back2').onclick = () => putBack();
+  $('#make').onclick = ev => busy(ev.currentTarget, async () => {
+    const b = { ...await api.run('make_backup', {}), site: cfg.env };
+    if (at !== screenNo) return;
+    const text = JSON.stringify(b), size = text.length / 1e6;
+    const file = new File([text], `Backstock ${cfg.env === 'live' ? '' : 'TEST '}backup ${today()}.json`, { type: 'application/json' });
+    // two taps on purpose: an iPhone only opens the Share sheet straight after a tap
+    $('#step').innerHTML = `<p class="note good">Ready: ${plural(fullBins(b), 'bin')}, ${size < 1 ? 'less than 1 MB' : `${Math.round(size)} MB`}.</p>${button('keep', 'Save the file', 'go')}<div id="sure"></div>`;
+    $('#keep').onclick = async ev2 => {
+      const btn = ev2.currentTarget; $('#problem').innerHTML = ''; btn.disabled = true;
+      try {
+        if (!await handOver(file) || at !== screenNo) return;
+        $('#sure').innerHTML = `<p>${isApple() ? 'Pick <b>Save to Files</b>, then OneDrive.' : 'It is in your Downloads. Move it to your OneDrive.'} The file is called <b>${esc(file.name)}</b>.</p>${button('saved', 'Yes, it is saved', 'go')}`;
+        btn.className = 'plain'; btn.textContent = 'Save it again';
+        $('#saved').onclick = ev3 => busy(ev3.currentTarget, async () => { await api.run('backup_saved', { p_taken_at: b.taken_at, p_bins: fullBins(b) }); backups('<p class="note good" role="status">Backup recorded. Thank you!</p>'); });
+      } catch (e) { if (at === screenNo) showProblem(e); } finally { btn.disabled = false; }
+    };
+  });
+  try {
+    const last = await lastBackup();
+    if (at === screenNo) $('#last').innerHTML = last ? `<div class="card"><b>Last backup: ${daysAgo(last.taken_at)}</b><br><span class="muted">${dayTime(last.taken_at)} · ${plural(last.bins, 'bin')} · ${esc(last.taken_by)}</span></div>` : '<p class="note warn">No backup has been made yet.</p>';
+  } catch (e) { if (at === screenNo || e.signedOut) showProblem(e, $('#last')); }
+}
+function putBack() {
+  const at = start('Put a backup back', `<p class="note warn">This is for when the app's data is badly wrong or lost. Everything goes back to the day of the backup, and anything entered since then is gone. To fix a bin or two, use Look up / Edit.</p>
+    <label class="plain filepick">Choose the backup file<input type="file" id="file" accept=".json,application/json"></label><div id="problem"></div><div id="found"></div>`);
+  setBack(() => backups());
+  $('#file').onchange = async () => {
+    $('#problem').innerHTML = $('#found').innerHTML = '';
+    let b;
+    try { b = JSON.parse(await $('#file').files[0].text()); if (b.backup !== 'Backstock Manager' || !Array.isArray(b.tables?.bins)) throw 0; }
+    catch { return showProblem(new Error('That file is not a Backstock Manager backup. Look for one named "Backstock backup" with a date.')); }
+    if (at !== screenNo) return;
+    $('#found').innerHTML = `<div class="card"><b>Backup from ${dayTime(b.taken_at)}</b><br><span class="muted">${plural(fullBins(b), 'bin')}</span></div>
+      ${b.site && b.site !== cfg.env ? `<p class="note warn">This file is from the ${b.site === 'live' ? 'real' : 'TEST'} app, and this is the ${cfg.env === 'live' ? 'real' : 'TEST'} app.</p>` : ''}${button('load', 'Get it ready', 'go')}<p class="muted">Nothing changes yet.</p>`;
+    $('#load').onclick = ev => busy(ev.currentTarget, async () => {
+      await api.run('load_backup', { p_file: b });
+      if (at !== screenNo) return;
+      $('#found').innerHTML = `<p class="note good">The backup is waiting. Nothing has changed yet.</p><p>To finish, on a computer:</p>
+        <ol class="tips"><li>Open Supabase and the <b>${cfg.env === 'live' ? 'live' : 'test'}</b> project.</li><li>Open <b>SQL Editor</b> and paste this line:<br><code>select public.restore_backup();</code></li><li>Press <b>Run</b>. It should say <b>Done</b> and the date.</li><li>Close the app on every phone and open it again.</li></ol>
+        <p>Not sure? Stop here. Nothing happens until that line is run.</p>`;
+    });
+  };
 }
 
 // ---------------------------------------------------------------- account and staff
 function account() {
   start('Account', `<div class="card"><strong>${esc(me.name)}</strong> (${esc(me.initials)})<br><span class="muted">${ROLE[me.role]}</span></div>
-    ${me.role === 'owner' ? button('staff', 'Staff list') + button('perbin', 'Items per bin') + (lists.labels ? button('labels', 'Special labels') : '') + button('sites', 'Storage site names') : ''}
+    ${me.role === 'owner' ? button('staff', 'Staff list') + button('perbin', 'Items per bin') + (lists.labels ? button('labels', 'Special labels') : '') + button('sites', 'Storage site names') + (canBackUp() ? button('backups', 'Backups') : '') : ''}
     <h2>Change password</h2>
     <form id="f"><div class="field"><label for="pw">New password</label><span class="pw"><input id="pw" type="password" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="new-password" minlength="8" required>${eye}</span></div>
       <div id="problem"></div><button class="go">Change password</button></form>
     <h2>This phone</h2>${button('out', 'Sign out')}`);
-  if ($('#staff')) { $('#staff').onclick = staff; $('#perbin').onclick = itemsPerBin; $('#sites').onclick = siteNames; if ($('#labels')) $('#labels').onclick = labelList; }
+  if ($('#staff')) { $('#staff').onclick = staff; $('#perbin').onclick = itemsPerBin; $('#sites').onclick = siteNames; if ($('#labels')) $('#labels').onclick = labelList; if ($('#backups')) $('#backups').onclick = () => backups(); }
   wireEye();
   $('#f').onsubmit = ev => { ev.preventDefault(); busy($('.go'), async () => { await api.changePassword($('#pw').value); toast('Password changed'); account(); }); };
   $('#out').onclick = async () => { await api.signOut(); store(LAST, null); me = run = null; signIn(); };
@@ -2687,7 +2762,7 @@ else { api = supabaseApi(cfg); joinCode() !== undefined ? join(joinCode()) : ent
 // Keeps one complete copy of this version on the phone, so the app can open without a signal (sw.js hands it out)
 async function keepCopy() {
   await navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' });
-  const name = `bsm-app-${VERSION}`, page = new URL('kept-page', document.baseURI).href, c = await caches.open(name);
+  const name = `bsm-${cfg.env}-app-${VERSION}`, page = new URL('kept-page', document.baseURI).href, c = await caches.open(name);
   if (!await c.match(page)) {
     const html = await fetch(`${location.pathname}?keep=${Date.now()}`, { cache: 'no-store' });
     const copy = html.clone();
@@ -2695,7 +2770,8 @@ async function keepCopy() {
     await c.addAll([...['css/app.css', 'js/config.js', 'js/app.js', 'js/api.js', 'js/photos.js'].map(f => `${f}?v=${VERSION}`), 'logo.png?v=1', 'mark.png?v=1', 'icon.png?v=2']);
     await c.put(page, copy);   // last: this marks the copy as complete
   }
-  for (const n of await caches.keys()) if (/^bsm-app-\d+$/.test(n) && n !== name) await caches.delete(n);
+  // the test and live apps are on the same site, so each only clears its own old copies (names without test or live are from before 0017)
+  for (const n of await caches.keys()) if ((n.startsWith(`bsm-${cfg.env}-app-`) || (cfg.env === 'test' && /^bsm-app-\d+$/.test(n))) && n !== name) await caches.delete(n);
 }
 if (!practice && navigator.serviceWorker && window.caches) keepCopy().catch(() => {});   // no signal: next time
 addEventListener('hashchange', () => { if (joinCode() !== undefined) location.reload(); });

@@ -61,6 +61,7 @@ em.miss { background: #fbe3de; color: #7d1a11; } em.ok { background: #d5e8e4; co
 .rows.one { margin-top: 12px; }
 .rows.top{margin:0 0 12px}
 .ic.sheet { background: #74496b; }
+.ic.backup { background: #3b628a; }
 .ic.request { background: #3b628a; }
 .ic.run { background: var(--gold); }
 #suggest { font-size: 17px; } #addproblem .plain { margin: 0 0 18px; }
@@ -85,6 +86,7 @@ ul.list small.assumed { color: #5f3d00; }
 .addphoto { margin: 14px 0; }
 .ic.camera { background: var(--teal); }
 .filepick { position: relative; display: flex; align-items: center; justify-content: center; margin: 10px 0 0; overflow: hidden; }
+#found:not(:empty) { margin-top: 14px; }
 .filepick input { position: absolute; inset: 0; height: 100%; opacity: 0; font-size: 16px; }
 .filepick:focus-within { outline: 3px solid var(--teal); outline-offset: 2px; }
 #finish { margin-top: 24px; } #ok { margin-top: 14px; }
