@@ -1,5 +1,5 @@
-import { supabaseApi } from './api.js?v=49';   // raise v here, on the next line and in index.html with every update
-import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=49';
+import { supabaseApi } from './api.js?v=50';   // raise v here, on the next line and in index.html with every update
+import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=50';
 
 const cfg = window.BSM_CONFIG;
 const $ = (s, el = document) => el.querySelector(s);
@@ -2152,10 +2152,24 @@ async function countState(c) {
     bare: bins.filter(b => b.status === 'Empty' && b.location_code === c.location_code && !ids.has(b.id)) };
 }
 
+// A count started by mistake: closed without keeping it. Asks what was counted first, since others may be counting too
+function closeCount(c, box) {
+  $('#cancel').onclick = ev => { const at = screenNo; busy(ev.currentTarget, async () => {
+    box.innerHTML = '';
+    try {
+      const n = (await countState(c)).seen.length;
+      if (at !== screenNo || !confirm(n ? `Close this count without saving it? ${plural(n, 'bin')} counted so far won't be kept. Fixes already made to bins stay.` : 'Close this count? Nothing has been counted yet.')) return;
+      await api.run('cancel_count', { p_session: c.id });
+      toast('Count closed, not saved'); if (at === screenNo) countHome();
+    } catch (e) { if (at === screenNo || e.signedOut) showProblem(e, box); }
+  }); };
+}
 function counting(c) {
   const at = start('Count', `${banner(c.location_code)}<p class="muted">Count every bin, full or empty.${c.location_code === 'BR' ? ` ${SORTING}` : ''}</p>
-    ${binField}<div id="rest"></div>${lists.setup >= 14 ? button('bares', 'Type the empty bins all at once') : ''}<div id="counted"></div>${button('review', 'See what is missing')}`);
+    ${binField}<div id="rest"></div>${lists.setup >= 14 ? button('bares', 'Type the empty bins all at once') : ''}<div id="counted"></div>${button('review', 'See what is missing')}
+    ${button('cancel', 'Close without saving this count')}<div id="closing"></div>`);
   setBack(countHome);
+  closeCount(c, $('#closing'));
   $('#review').onclick = () => countReview(c);
   if ($('#bares')) $('#bares').onclick = () => emptyStack(null, '', c);
   let state = null;
@@ -2232,7 +2246,7 @@ async function countReview(c) {
     ${bare.length ? `<h2>Empty bins not counted <small>${plural(bare.length, 'bin')}</small></h2><p class="muted">The app says these empty bins are here too. Tap one to sort it out.</p>
       <div class="ticks chips">${bare.map(b => `<button type="button" data-fix="${esc(b.bin_no)}">${esc(b.bin_no)}</button>`).join('')}</div>` : ''}${gone ? button('print', 'Print this list') : ''}
     ${button('more', 'Keep counting')}<h2>Done?</h2><div id="problem"></div>
-    <button class="go" id="finish"${state.seen.length ? '' : ' disabled'}>${gone ? `Finish with ${gone} missing` : 'Finish count'}</button>${button('cancel', 'Throw away this count')}`;
+    <button class="go" id="finish"${state.seen.length ? '' : ' disabled'}>${gone ? `Finish with ${gone} missing` : 'Finish count'}</button>${button('cancel', 'Close without saving this count')}<div id="closing"></div>`;
   document.querySelectorAll('[data-fix]').forEach(x => { x.onclick = () => missingBin(c, [...m, ...bare].find(b => b.bin_no === x.dataset.fix)); });
   if ($('#print')) $('#print').onclick = () => countResult({ ...c, counted: state.seen.length, counted_empty: empties(state.seen), missing: m.map(b => b.bin_no), missing_empty: bare.map(b => b.bin_no) }, () => countReview(c));
   $('#more').onclick = () => counting(c);
@@ -2240,10 +2254,7 @@ async function countReview(c) {
     if (gone && !confirm(`Finish with ${plural(gone, 'bin')} missing? They stay in the app as they are, and are listed on this count.`)) return;
     busy(ev.currentTarget, async () => { await api.run('finish_count', { p_session: c.id }); toast('Count finished'); countHome(); });
   };
-  $('#cancel').onclick = ev => {
-    if (!confirm('Throw away this count? Fixes already made to bins stay.')) return;
-    busy(ev.currentTarget, async () => { await api.run('cancel_count', { p_session: c.id }); toast('Count thrown away'); countHome(); });
-  };
+  closeCount(c, $('#closing'));
 }
 
 // One missing bin: found after all, emptied, thrown out, or somewhere else
