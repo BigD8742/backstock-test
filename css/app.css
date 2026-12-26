@@ -59,6 +59,7 @@ em.miss { background: #fbe3de; color: #7d1a11; } em.ok { background: #d5e8e4; co
 
 /* Paper sheets */
 .rows.one { margin-top: 12px; }
+.rows.top{margin:0 0 12px}
 .ic.sheet { background: #74496b; }
 .ic.request { background: #3b628a; }
 .ic.run { background: var(--gold); }

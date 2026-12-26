@@ -1,5 +1,5 @@
-import { supabaseApi } from './api.js?v=48';   // raise v here, on the next line and in index.html with every update
-import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=48';
+import { supabaseApi } from './api.js?v=49';   // raise v here, on the next line and in index.html with every update
+import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=49';
 
 const cfg = window.BSM_CONFIG;
 const $ = (s, el = document) => el.querySelector(s);
@@ -467,13 +467,14 @@ const subOf = id => lists.subcategories.find(s => s.id === Number(id));
 const knownLabel = t => lists.labels.find(l => l.active && l.name.toLowerCase() === t.toLowerCase())?.name;
 
 async function sheetsHome(note = '') {
-  section = 'home';
+  if (section !== 'count') section = 'home';   // opened from Count, it stays under Count
   const at = start('Paper sheets', `${note}<p class="muted">Check what was written on a paper sheet, then save it all at once.</p>
     ${lists.reader ? `<div class="rows addphoto"><button id="photo">${icon('camera')}<span><b>Add a photo of a sheet</b><small>Take one photo of each page</small></span></button></div>` : ''}
     <div id="waiting"><p class="muted">Loading…</p></div>
     <div class="rows one"><button id="blank">${icon('sheet')}<span><b>Print blank sheets</b><small>Always the newest version</small></span></button></div>
     ${cfg.env === 'test' ? `${button('made', 'Make a practice page')}<p class="muted">Makes up a page with new bin numbers in the 900s, so you can try the questions.</p>` : ''}
     <div id="problem"></div>`);
+  if (section === 'count') setBack(countHome);
   $('#blank').onclick = () => blankSheets(sheetsHome);
   if ($('#photo')) {
     let kept = [];
@@ -2094,9 +2095,11 @@ const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
 async function countHome() {
   section = 'count';
-  const at = start('Backstock Manager', `<p class="hello">Count</p><p class="muted">Pick a location, then type each bin you find.</p>
+  const at = start('Backstock Manager', `<p class="hello">Count</p><p class="muted">${lists.sheets ? 'Add a photo of a filled-in sheet, or pick a location and type each bin you find.' : 'Pick a location, then type each bin you find.'}</p>
+    ${lists.sheets ? `<div class="rows top"><button id="paper">${icon('camera')}<span><b>Paper sheets</b><small>${lists.reader ? 'Take a photo, check it and save it' : 'Check a written sheet and save it'}</small></span></button></div>` : ''}
     <div id="problem"></div><div id="spots"><p class="muted">Loading…</p></div>
     <div class="rows one"><button id="blank">${icon('sheet')}<span><b>Print blank sheets</b><small>To count on paper</small></span></button></div>`, false);
+  if ($('#paper')) $('#paper').onclick = () => sheetsHome();
   $('#blank').onclick = () => blankSheets(countHome);
   let rows, shown = 8;
   // Open counts come first (5 at most, one per location), then the newest finished ones, plus one more to know if there are older
