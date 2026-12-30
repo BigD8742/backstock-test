@@ -143,6 +143,9 @@ label, legend { display: block; font-weight: 600; margin: 0 0 6px; padding: 0; }
 input, select, textarea { width: 100%; min-height: 50px; font: inherit; color: inherit; background: #fff; border: 1.5px solid var(--edge); border-radius: 12px; padding: 8px 12px; }
 input[type=date] { -webkit-appearance: none; appearance: none; text-align: left; }
 input.binno { font-size: 30px; font-weight: 700; letter-spacing: 6px; text-align: center; min-height: 64px; border-width: 2px; border-radius: 16px; }
+.field:has(> .nextbin) { position: relative; }
+.nextbin { position: absolute; right: 8px; bottom: 8px; height: 48px; padding: 0 12px; border: 0; border-radius: 12px; background: #ece4db; color: var(--ink); font: inherit; font-size: 15px; font-weight: 700; white-space: nowrap; }
+input.binno:placeholder-shown + .nextbin { display: none; }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .choices { display: flex; flex-wrap: wrap; gap: 8px; }
 .choices label { margin: 0; position: relative; flex: 1 1 auto; }
