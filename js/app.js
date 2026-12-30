@@ -1,5 +1,5 @@
-import { supabaseApi } from './api.js?v=52';   // raise v here, on the next line and in index.html with every update
-import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=52';
+import { supabaseApi } from './api.js?v=53';   // raise v here, on the next line and in index.html with every update
+import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=53';
 
 const cfg = window.BSM_CONFIG;
 const $ = (s, el = document) => el.querySelector(s);
@@ -855,7 +855,14 @@ function checkSheet(lines, facts) {
     if (!v.date || doubt('date') || v.date > today())
       ask(v.date > today() ? `The date ${showDate(v.date)} hasn't happened yet. What should it be?` : 'What is the date?',
         ...(v.date_options || (v.date ? [v.date] : [])).filter(d => d <= today()).map(d => say(showDate(d), sure('date', d))));
-    if (!DID[v.action] || doubt('action')) { ask('What happened to this bin?', ...Object.entries(DID).filter(([k]) => k !== 'moved').map(([k, t]) => say(t, sure('action', k)))); continue; }
+    if (!DID[v.action] || doubt('action')) {
+      // Staff sometimes forget to tick stock or floor. Never guessed (owner, 2026-12-30): what the app shows is only told, to help decide
+      const b = state(v.bin), shows = b.status === 'Active' ? `The app shows it full, with ${subOf(b.sub)?.name || 'something'}.` : b.status === 'Empty' ? 'The app shows it empty.' : b.status ? 'The app shows it thrown out.' : 'It is new to the app.';
+      ask(`The sheet doesn't clearly say stock or floor for bin ${v.bin}. ${shows} What happened to it?`,
+        r.l.sheet_type === 'MOVE' ? say('To stock: kept in the Back Room', x => { sure('action', 'moved')(x); x.location = 'BR'; }) : say('To stock: it is a new full bin', sure('action', 'filled')),
+        say('To the floor: it was emptied', sure('action', 'emptied')));
+      continue;
+    }
     const s = state(v.bin), sub = subOf(v.subcategory_id), was = subOf(s.sub)?.name || 'something else';
     if (v.action === 'filled') {
       askContents(v, sub, { doubt, sure, ask });
