@@ -1,5 +1,5 @@
-import { supabaseApi } from './api.js?v=54';   // raise v here, on the next line and in index.html with every update
-import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=54';
+import { supabaseApi } from './api.js?v=55';   // raise v here, on the next line and in index.html with every update
+import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=55';
 
 const cfg = window.BSM_CONFIG;
 const $ = (s, el = document) => el.querySelector(s);
@@ -2532,9 +2532,10 @@ async function binSpreadsheet(bins) {
 
 // ---------------------------------------------------------------- backups (admins; setup file 0017)
 // The free Supabase plan keeps no backups, so an admin downloads one. Putting one back takes a step in Supabase on purpose.
-const canBackUp = () => lists.setup >= 17 && me.role === 'owner', BACKUP_DAYS = 3;
+const canBackUp = () => lists.setup >= 17 && me.role === 'owner', BACKUP_DAYS = 3, BACKUP_ASK = 5;   // a button on Home after 3 days, a pop-up after 5 (owner, 2026-12-30)
 const lastBackup = async () => (await api.read('backups', 'order=taken_at.desc&limit=1'))[0];
-const daysAgo = t => { const n = Math.round((Date.parse(today()) - Date.parse(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(t)))) / 864e5); return n < 1 ? 'today' : n === 1 ? 'yesterday' : `${n} days ago`; };
+const daysSince = t => Math.round((Date.parse(today()) - Date.parse(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(t)))) / 864e5);
+const daysAgo = t => { const n = daysSince(t); return n < 1 ? 'today' : n === 1 ? 'yesterday' : `${n} days ago`; };
 async function backupDue() {
   if (!canBackUp()) return;
   const at = screenNo;
@@ -2543,8 +2544,26 @@ async function backupDue() {
     if (at !== screenNo || (last && Date.now() - new Date(last.taken_at) < BACKUP_DAYS * 864e5)) return;
     $('#backupdue').innerHTML = `<div class="rows one"><button id="due">${icon('backup')}<span><b>Make a backup</b><small><em class="going">${last ? `Last one ${daysAgo(last.taken_at)}` : 'None yet'}</em></small></span></button></div>`;
     $('#due').onclick = () => backups();
+    if (!last || daysSince(last.taken_at) >= BACKUP_ASK) askBackup(last);
   } catch (e) { if (e.signedOut) showProblem(e); }   // only a reminder: it can wait for a signal
 }
+// Pops up on Home only, so it never interrupts work on a bin. "Not now" keeps it quiet for the rest of the day on this phone.
+function askBackup(last) {
+  const KEY = `bsm-backup-later-${cfg.env}-${me.id}`;
+  if (stored(KEY) === today() || $('dialog')) return;
+  const d = document.createElement('dialog');
+  d.className = 'popup'; d.setAttribute('aria-labelledby', 'popuptitle');
+  d.innerHTML = `<h2 id="popuptitle">Time for a backup</h2><p>${last ? `The last backup was <b>${daysAgo(last.taken_at)}</b>, by ${esc(last.taken_by)}.` : 'No backup has been made yet.'} If something goes wrong, anything entered since then could be lost. It takes about a minute.</p>
+    ${button('popgo', 'Back up now', 'go')}${button('poplater', 'Not now')}`;
+  document.body.append(d);
+  let now = false;
+  d.onclose = () => { d.remove(); if (now) backups(); else store(KEY, today()); };
+  $('#popgo', d).onclick = () => { now = true; d.close(); };
+  $('#poplater', d).onclick = () => d.close();
+  d.showModal();
+}
+// The app often stays open for days on a phone, so look again when someone comes back to Home
+document.addEventListener('visibilitychange', () => { if (!document.hidden && me && $('#backupdue')) backupDue(); });
 // Hands a file to the person: the Share sheet on an iPhone, a normal download elsewhere. false = they closed the Share sheet
 async function handOver(file) {
   if (isApple() && navigator.canShare?.({ files: [file] })) {
