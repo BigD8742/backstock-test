@@ -1,6 +1,6 @@
-import { supabaseApi } from './api.js?v=59';   // raise v here, on the next line and in index.html with every update
-import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=59';
-import { writeXlsx, readXlsx, fromSerial } from './excel.js?v=59';
+import { supabaseApi } from './api.js?v=60';   // raise v here, on the next line and in index.html with every update
+import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=60';
+import { writeXlsx, readXlsx, fromSerial } from './excel.js?v=60';
 
 const cfg = window.BSM_CONFIG;
 const $ = (s, el = document) => el.querySelector(s);
@@ -1734,7 +1734,7 @@ function runChoose(y = 0, note = '') {
     for (const { r, mine } of runRequests()) { const el = $(`[data-have="${r.id}"]`); if (el) el.innerHTML = mine.length ? `<em class="ok">${mine.length}${r.how_many ? ` of ${Math.max(r.how_many - r.moved_bins.length, 0)}` : ''} chosen</em>` : ''; }
   };
   const draw = () => {
-    const left = here.filter(b => !run.gone[b.bin_no]), seen = new Set(left.map(b => b.bin_no)), tips = Object.keys(run.picks).filter(n => run.picks[n].tip), extra = Object.keys(run.picks).filter(n => !seen.has(n) && !run.picks[n].tip);
+    const left = here.filter(b => !run.gone[b.bin_no]), seen = new Set(left.map(b => b.bin_no)), tips = Object.keys(run.picks).filter(n => run.picks[n].tip), extra = Object.keys(run.picks).filter(n => !run.picks[n].tip && (!seen.has(n) || run.picks[n].event));   // event: picked from an event's bins
     $('#extra').innerHTML = `${tips.length ? `<h2>Suggested</h2><ul class="list">${tips.map(n => row(fixed(n), null, run.picks[n].tip)).join('')}</ul>${button('notips', 'Clear the suggestions')}` : ''}${extra.length ? `<h2>Also on this run</h2><ul class="list">${extra.map(n => row(fixed(n)).replace(/<button data-gone.*<\/button>/s, '')).join('')}</ul>` : ''}${
       Object.keys(run.gone).length ? `<h2>Not here</h2><ul class="list">${Object.entries(run.gone).map(([n, g]) => `<li><span><b>${esc(n)}</b> ${esc(runBin(n)?.subcategory)}<small>${GONE[g.what]}${g.to ? `: ${esc(placeName(g.to))}` : ''}</small></span><button data-undo="${esc(n)}">Undo</button></li>`).join('')}</ul>` : ''}`;
     const asks = run.requests.filter(r => r.direction === run.way);
@@ -2494,12 +2494,16 @@ async function eventsRow() {
   const at = screenNo, draw = list => {
     if (!list) { $('#nextevent').innerHTML = ''; return; }
     const e = nextEvent(list);
-    $('#nextevent').innerHTML = `<div class="rows one"><button id="toevents">${icon('events')}<span><b>Events</b><small>${e ? `Next: ${esc(e.name)}` : 'The store\'s calendar'}</small>${e ? `<em class="going">${isOn(e) ? '' : `${dayName(e.start)} · `}${howSoon(e)}</em>` : ''}</span></button></div>`;
+    $('#nextevent').innerHTML = `<div class="rows one"><button id="toevents">${icon('events')}<span><b>Events</b><small>${e ? `Next: ${esc(e.name)}` : 'The store\'s calendar'}</small>${e ? `<em class="going">${isOn(e) ? '' : `${dayName(e.start)} · `}${howSoon(e)}</em>` : ''}<span id="eventbins"></span></span></button></div>`;
     $('#toevents').onclick = () => events();
   };
   const kept = stored(EVENTS());
   draw(kept);
-  try { const list = await readEvents(); if (at === screenNo && JSON.stringify(list) !== JSON.stringify(kept)) draw(list); }
+  try {
+    const list = await readEvents(); if (at !== screenNo) return;
+    if (JSON.stringify(list) !== JSON.stringify(kept)) draw(list);
+    const tip = await eventAdvice(list); if (at === screenNo && $('#eventbins')) $('#eventbins').innerHTML = tip;
+  }
   catch (e) { if (e.signedOut) showProblem(e); }   // the list on the phone stays
 }
 async function events(month = today().slice(0, 7)) {
@@ -2527,11 +2531,99 @@ async function events(month = today().slice(0, 7)) {
     if (list && (e.offline || e.paused)) $('#problem').innerHTML = '<p class="note warn">No connection. This is the calendar this phone saw last.</p>'; else showProblem(e);
   }
 }
-function oneEvent(e, month) {
-  start('Event', `<div class="events"><h2 class="${kindOf(e)}">${esc(e.name)}</h2><p>${eventDays(e)}${howSoon(e) ? `<br><b>${howSoon(e)}</b>` : ''}</p><em class="${kindOf(e)}">${esc(e.type || 'Event')}</em></div>
+function oneEvent(e, month, note = '') {
+  const clothes = needsClothes(e);
+  start('Event', `${note}<div class="events"><h2 class="${kindOf(e)}">${esc(e.name)}</h2><p>${eventDays(e)}${howSoon(e) ? `<br><b>${howSoon(e)}</b>` : ''}</p><em class="${kindOf(e)}">${esc(e.type || 'Event')}</em></div>
+    ${clothes ? '<h2>Clothing for this event</h2><div id="problem"></div><div id="clothes"><p class="muted">Loading…</p></div>' : ''}
     ${e.notes ? `<h2>Details</h2><p class="said">${esc(e.notes)}</p>` : ''}<h2>Staff notes</h2><p class="${e.staff ? 'said' : 'muted'}">${esc(e.staff || 'No notes yet.')}</p>
     <p class="muted">Notes and changes are made in the operations app.</p>`);
   setBack(() => events(month));
+  if (clothes) eventClothes(e, month);
+}
+
+// The clothing an event needs is picked by an admin and kept by the event's name, so it is there again next time (owner, 2027-01-01). Needs setup file 0021.
+// A buy drive brings clothing in and a holiday is only a date, so neither needs bins.
+const needsClothes = e => lists.setup >= 21 && !!e.key && !['buy', 'day'].includes(kindOf(e));
+const EVENT_SOON = 14;   // days before an event that Home starts to tell about its bins (owner)
+const binsOf = subs => subs.length ? api.read('bins_now', `status=eq.Active&subcategory_id=in.(${subs.join(',')})&order=packed_on,bin_no`) : Promise.resolve([]);
+const inStorage = b => stores().some(l => l.code === b.location_code);
+const ofBins = bins => { const n = bins.filter(inStorage).length; return !n ? 'None in storage' : n === bins.length ? `${n === 1 ? 'In' : 'All in'} storage` : `${n} in storage`; };
+async function eventClothes(e, month) {
+  const at = screenNo, admin = me.role === 'owner';
+  try {
+    const set = await api.read('event_clothing_now', `event_key=eq.${encodeURIComponent(e.key)}`), ids = set.map(c => c.subcategory_id), bins = await binsOf(ids);
+    if (at !== screenNo) return;
+    const subs = lists.subcategories.filter(s => ids.includes(s.id)), again = (stored(EVENTS()) || []).find(x => x.key === e.key && x.start > e.end);
+    $('#clothes').innerHTML = `${subs.length ? `<ul class="list">${subs.map(s => `<li><span>${esc(s.name)}</span><small>${plural(bins.filter(b => b.subcategory_id === s.id).length, 'bin')}</small></li>`).join('')}</ul>
+      ${bins.length ? button('tobins', `See the ${plural(bins.length, 'bin')}`, 'go') : '<p>There are no bins with this clothing.</p>'}${bins.length ? `<p class="muted">${ofBins(bins)}.</p>` : ''}` : `<p class="muted">Nothing chosen yet.${admin ? '' : ' An admin can choose it.'}</p>`}
+      ${admin ? button('choose', subs.length ? 'Change the clothing' : 'Choose the clothing') : ''}${subs.length && again ? `<p class="muted">Remembered for the next one, ${dayName(again.start)}.</p>` : ''}`;
+    if ($('#tobins')) $('#tobins').onclick = () => eventBins(e, month, subs, bins);
+    if ($('#choose')) $('#choose').onclick = () => chooseClothes(e, month, ids);
+  } catch (x) { if (at !== screenNo && !x.signedOut) return; $('#clothes').innerHTML = ''; showProblem(x); }
+}
+// Words in an event's name that point to clothing. Only ever a suggestion: nothing is ticked until an admin does it.
+const HINTS = [[/athletic|golf/i, /athletic/i], [/\bmen['’]?s\b|father/i, /^men's/i], [/shoe/i, /shoes|boots|sandals/i], [/coat/i, /coats/i], [/boot/i, /boots/i], [/dress|wedding|date night/i, /^dresses|heels/i], [/resort|summer/i, /sandals|tank|^shorts|dresses.*s\/s/i],
+  [/denim|jean/i, /denim/i], [/handbag|accessor/i, /handbag|accessor/i], [/cozy|comfy/i, /sweater|sweatshirt/i], [/halloween/i, /halloween/i], [/4th|independence|red, white/i, /july 4th/i], [/christmas/i, /christmas/i], [/patrick|easter/i, /patrick/i]];
+const hinted = (e, s) => s.season !== 'Storage' && HINTS.some(([said, kind]) => said.test(e.name) && kind.test(s.name) && (/^men's/i.test(s.name) === /\bmen['’]?s\b|father/i.test(e.name) || /athletic/i.test(s.name)));
+function chooseClothes(e, month, ids) {
+  const subs = lists.subcategories.filter(s => (s.active && s.season !== 'Storage') || ids.includes(s.id)), maybe = subs.filter(s => !ids.includes(s.id) && hinted(e, s)), rest = subs.filter(s => !maybe.includes(s));
+  const rows = some => `<ul class="list">${some.map(s => `<li><label class="check"><input type="checkbox" name="sub" value="${s.id}"${ids.includes(s.id) ? ' checked' : ''}><span>${esc(s.name)}</span></label></li>`).join('')}</ul>`;
+  start('Event clothing', `<p>Tick the kinds of clothing to have ready for <b>${esc(e.name)}</b>.</p>
+    ${maybe.length ? `<h2>Maybe these</h2><p class="muted">Suggested by the event's name. Tick the ones that are right.</p>${rows(maybe)}` : ''}
+    ${[...new Set(rest.map(s => s.season))].map(se => `<h2>${esc(se)}</h2>${rows(rest.filter(s => s.season === se))}`).join('')}
+    <div class="savebar"><div id="problem"></div><button class="go" id="save"></button></div>`);
+  setBack(() => oneEvent(e, month));
+  const ticked = () => [...document.querySelectorAll('[name=sub]:checked')].map(i => Number(i.value));
+  const count = () => { const n = ticked().length; $('#save').textContent = n ? `Save ${plural(n, 'kind')} of clothing` : ids.length ? 'Save with nothing ticked' : 'Tick at least one'; $('#save').disabled = !n && !ids.length; };
+  document.querySelectorAll('[name=sub]').forEach(i => { i.onchange = count; }); count();
+  $('#save').onclick = ev => busy(ev.currentTarget, async () => {
+    const at = screenNo, want = ticked();
+    await api.run('save_event_clothing', { p_event: e.name, p_subcategories: want });
+    if (at === screenNo) oneEvent(e, month, `<p class="note good" role="status">${want.length ? 'Saved.' : 'Saved. This event has no clothing now.'}</p>`);
+  });
+}
+// Where an event's bins are, oldest first. Bins in storage can be ticked for a run; nothing moves until the run is saved.
+function eventBins(e, month, subs, bins) {
+  const row = b => inStorage(b) && lists.runs ? `<li><label class="check"><input type="checkbox" name="fetch" value="${esc(b.bin_no)}"><span>${runWhat(b)}${missingTag(b)}</span></label></li>` : `<li><span>${runWhat(b)}${missingTag(b)}</span></li>`;
+  const none = subs.filter(s => !bins.some(b => b.subcategory_id === s.id)), spots = [...lists.locations.map(l => l.code), null].filter(c => bins.some(b => b.location_code === c)).sort((a, b) => stores().some(l => l.code === a) - stores().some(l => l.code === b));
+  const fetch = lists.runs && bins.some(inStorage);
+  start('Bins for the event', `<p><b>${esc(e.name)}</b>${howSoon(e) ? `<br>${howSoon(e)}` : ''}<br>${plural(bins.length, 'bin')}. ${ofBins(bins)}.</p>
+    ${fetch ? '<p class="muted">Tick the bins to bring to the store.</p>' : ''}
+    ${spots.map(c => { const here = bins.filter(b => b.location_code === c); return `<h2>${esc(placeName(c))}: ${here.length}</h2><ul class="list">${here.map(row).join('')}</ul>`; }).join('')}
+    ${none.length ? `<p class="muted">No bins: ${none.map(s => esc(s.name)).join(', ')}.</p>` : ''}
+    ${fetch ? '<div class="savebar"><div id="problem"></div><button class="go" id="plan"></button></div>' : ''}`);
+  setBack(() => oneEvent(e, month));
+  if (!fetch) return;
+  const ticked = () => [...document.querySelectorAll('[name=fetch]:checked')].map(i => i.value);
+  const count = () => { const n = ticked().length; $('#plan').textContent = n ? `Plan a storage run with ${plural(n, 'bin')}` : 'Tick bins to plan a storage run'; $('#plan').disabled = !n; };
+  document.querySelectorAll('[name=fetch]').forEach(i => { i.onchange = count; }); count();
+  $('#plan').onclick = ev => busy(ev.currentTarget, () => fetchBins(ticked()));
+}
+// Puts chosen bins on a run to the store: a new one, or the one that is being planned
+async function fetchBins(nos) {
+  run ??= keptRun(me.id);
+  if (run && (run.sent || run.way !== TO_STORE)) {
+    $('#problem').innerHTML = `<p class="note warn">You have another storage run that isn't finished. Finish or stop that one first, then come back here.</p>${button('other', 'Open that run')}`;
+    $('#other').onclick = () => runHome();
+    return;
+  }
+  const at = screenNo, got = await readRun(), said = [];
+  if (at !== screenNo) return;
+  if (run) { said.push(...takeBins(got.bins, true)); run.requests = got.requests; run.at = got.at; }
+  else { run = { v: 1, key: newKey(), way: TO_STORE, from: '', to: 'BR', picks: {}, gone: {}, done: {}, ...got }; runOpen = new Set(); runList = ''; }
+  for (const no of nos) {
+    const b = runBin(no);
+    if (b?.status === 'Active' && inStorage(b)) { run.picks[no] ??= { ok: false, event: true }; delete run.gone[no]; } else said.push(`Bin ${no} isn't in storage any more.`);
+  }
+  keepRun(); runChoose(0, said.length ? `<p class="note warn" role="status">${said.map(esc).join('<br>')}</p>` : '');
+}
+// On Home, from two weeks before: how many of an event's bins are still in storage. At most two events.
+async function eventAdvice(list) {
+  const near = (list || []).filter((e, i, all) => needsClothes(e) && e.end >= today() && daysTo(e.start) <= EVENT_SOON && all.findIndex(x => x.key === e.key && x.end >= today()) === i);
+  if (!near.length) return '';
+  const set = await api.read('event_clothing_now'), of = e => set.filter(c => c.event_key === e.key).map(c => c.subcategory_id), all = [...new Set(near.flatMap(of))];
+  const bins = await binsOf(all);
+  return near.map(e => { const ids = of(e), mine = bins.filter(b => ids.includes(b.subcategory_id)), n = mine.filter(inStorage).length; return n ? `<small>${esc(e.name)}: ${n === mine.length ? '' : `${n} of `}${plural(mine.length, 'bin')} in storage</small>` : ''; }).filter(Boolean).slice(0, 2).join('');
 }
 
 // ---------------------------------------------------------------- bar counts
