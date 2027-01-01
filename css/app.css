@@ -71,6 +71,8 @@ em.miss { background: #fbe3de; color: #7d1a11; } em.ok { background: #d5e8e4; co
 #asks .card { margin: 0 0 8px; } #asks ul.list { margin-bottom: 18px; }
 ul.checks li { flex-wrap: wrap; } ul.checks li > span:not(.ic) { flex: 1 1 100%; } ul.checks li > div { display: flex; gap: 8px; width: 100%; } ul.checks li > div button { flex: 1; } ul.checks li > div button.x { flex: 0 0 48px; }
 ul.list li button.yes { background: var(--teal); border-color: var(--teal); color: #fff; }
+.rows button.soft { justify-content: center; width: auto; min-height: 44px; margin: -4px 0 8px auto; padding: 8px 16px; border: 0; border-radius: 12px; background: #ece4db; box-shadow: none; font-size: 16px; font-weight: 600; }
+.card .soft { display: block; margin-top: 12px; padding: 8px 16px; } .reply { color: var(--ink) !important; font-weight: 600; }
 .reqlines small { display: block; color: var(--muted); font-size: 15px; }
 ul.list .check { flex: 1; } ul.list .check span { font-weight: 400; }
 .ask p { margin: 12px 0 4px; }

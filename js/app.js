@@ -1,5 +1,5 @@
-import { supabaseApi } from './api.js?v=55';   // raise v here, on the next line and in index.html with every update
-import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=55';
+import { supabaseApi } from './api.js?v=56';   // raise v here, on the next line and in index.html with every update
+import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=56';
 
 const cfg = window.BSM_CONFIG;
 const $ = (s, el = document) => el.querySelector(s);
@@ -1278,22 +1278,28 @@ const TO_STORE = 'to_store', ASK_WAY = { to_store: 'Bring to the store', to_stor
 const askTitle = r => esc(r.subcategory || (r.season ? `${r.season} bins` : r.asked_bins.length ? `Bin ${r.asked_bins.join(', ')}` : r.direction === TO_STORE ? 'See the note' : 'Make room'));
 const askWant = r => [r.how_many ? plural(r.how_many, 'bin') : '', (r.subcategory || r.season) && r.asked_bins.length ? `asked for ${r.asked_bins.join(', ')}` : ''].filter(Boolean).map(esc).join(' · ');
 const askLines = r => `${askWant(r) ? `<small>${askWant(r)}</small>` : ''}${r.note ? `<small>“${esc(r.note)}”</small>` : ''}<small>${esc(r.requested_name)} · ${storeDate(r.requested_at)}${
-  r.changed_initials ? ` · changed by ${esc(r.changed_initials)}` : ''}</small>${r.moved_bins.length && r.status === 'pending' ? `<em class="going">${plural(r.moved_bins.length, 'bin')} moved so far</em>` : ''}`;
+  r.changed_initials ? ` · changed by ${esc(r.changed_initials)}` : ''}</small>${r.moved_bins.length && r.status === 'pending' ? `<em class="going">${plural(r.moved_bins.length, 'bin')} moved so far</em>` : ''}${r.reply ? `<small class="reply">↩ ${esc(r.reply_name)}: “${esc(r.reply)}”</small>` : ''}`;
+// From setup file 18 on: a note back to whoever asked (owner, 2027-01-01). They see it on Home and here until they tap Got it.
+const canReply = () => lists.setup >= 18, askedByMe = r => String(r.requested_by) === String(me.id);
+const replyBox = r => canReply() ? `<div class="field"><label for="reply">Note ${askedByMe(r) ? '' : `to ${esc(r.requested_name.split(' ')[0])} `}(optional)</label><textarea id="reply" rows="2" maxlength="300" placeholder="Only found one, more next week">${esc(r.reply)}</textarea></div>` : '';
+// null = the note wasn't touched, so the database leaves it as it is
+const replyText = r => { const t = $('#reply')?.value.trim() ?? ''; return t === (r.reply || '') ? null : t; };
+const myNotes = () => canReply() ? api.read('bin_requests_now', `requested_by=eq.${me.id}&reply_new=eq.true&order=reply_at`) : [];
 
 // The number waiting, on the Home screen. Looked up again when someone comes back to the app.
 async function waitingRequests() {
   const at = screenNo, box = $('#waiting');
   if (!box) return;
   try {
-    const n = (await api.read('bin_requests_now', 'status=eq.pending')).length;
-    if (at === screenNo) box.innerHTML = n ? `<em class="going">${n} waiting</em>` : 'Ask for bins, or send some to storage';
+    const [open, notes] = await Promise.all([api.read('bin_requests_now', 'status=eq.pending'), myNotes()]), n = open.length;
+    if (at === screenNo) box.innerHTML = [n ? `<em class="going">${n} waiting</em>` : '', notes.length ? `<em class="ok">${plural(notes.length, 'note')} for you</em>` : ''].filter(Boolean).join(' ') || 'Ask for bins, or send some to storage';
   } catch (e) { if (e.signedOut) showProblem(e); }
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden && me) waitingRequests(); });
 
 async function requestsHome(note = '') {
   section = 'home';
-  const at = start('Bin requests', `${note}<button class="go" id="ask">Ask for bins to be moved</button><div id="problem"></div><div id="open"><p class="muted">Loading…</p></div>
+  const at = start('Bin requests', `${note}<div id="notes"></div><button class="go" id="ask">Ask for bins to be moved</button><div id="problem"></div><div id="open"><p class="muted">Loading…</p></div>
     ${foldBar('closed', 'Done and cancelled', 'closedlist')}`);
   $('#ask').onclick = () => askForBins();
   wireFold('closed', 'closedlist', CLOSED, async () => {
@@ -1303,18 +1309,46 @@ async function requestsHome(note = '') {
       if (at !== screenNo || !isOpen(CLOSED)) return;
       $('#closedlist').innerHTML = rows.length ? `<ul class="list">${rows.map(r => `<li><span><b>${askTitle(r)}</b><small>${ASK_WAY[r.direction]}</small>${askLines(r)}<small>${
         r.moved_bins.length ? `Moved: ${r.moved_bins.map(esc).join(', ')}` : r.status === 'done' ? 'No bins listed' : ''}</small></span>
-        <small>${r.status === 'done' ? 'Done' : 'Cancelled'}<br>${storeDate(r.closed_at)}<br>${esc(r.closed_initials)}</small></li>`).join('')}</ul>` : '<p class="muted">Nothing yet.</p>';
+        <small>${r.status === 'done' ? 'Done' : 'Cancelled'}<br>${storeDate(r.closed_at)}<br>${esc(r.closed_initials)}</small>${canReply() ? `<button data-note="${r.id}">Note</button>` : ''}</li>`).join('')}</ul>` : '<p class="muted">Nothing yet.</p>';
+      document.querySelectorAll('[data-note]').forEach(b => { b.onclick = () => clearRequest(rows.find(r => String(r.id) === b.dataset.note)); });
     } catch (e) { if (at === screenNo || e.signedOut) showProblem(e, $('#closedlist')); }
   });
   try {
-    const rows = await api.read('bin_requests_now', 'status=eq.pending&order=requested_at');
+    const [rows, notes] = await Promise.all([api.read('bin_requests_now', 'status=eq.pending&order=requested_at'), myNotes()]);
     if (at !== screenNo) return;
+    $('#notes').innerHTML = notes.map(r => `<div class="card" data-from="${r.id}"><b>${esc(r.reply_name)} wrote back</b><p>“${esc(r.reply)}”</p><small class="muted">Your request: ${askTitle(r)} · ${
+      r.status === 'pending' ? 'still waiting' : r.status === 'done' ? 'done' : 'cancelled'}</small><button type="button" class="soft" data-seen="${r.id}">Got it</button></div>`).join('');
+    document.querySelectorAll('[data-seen]').forEach(b => { b.onclick = () => busy(b, async () => { await api.run('seen_reply', { p_id: b.dataset.seen }); $(`[data-from="${b.dataset.seen}"]`)?.remove(); }); });
     $('#open').innerHTML = rows.length ? Object.entries(ASK_WAY).map(([way, title]) => {
       const mine = rows.filter(r => r.direction === way);
-      return mine.length ? `<h2>${title}</h2><div class="rows">${mine.map(r => `<button data-req="${r.id}">${icon(way === TO_STORE ? 'BR' : 'O1')}<span><b>${askTitle(r)}</b>${askLines(r)}</span></button>`).join('')}</div>` : '';
+      return mine.length ? `<h2>${title}</h2><div class="rows">${mine.map(r => `<button data-req="${r.id}">${icon(way === TO_STORE ? 'BR' : 'O1')}<span><b>${askTitle(r)}</b>${askLines(r)}</span></button><button type="button" class="soft" data-clear="${r.id}">${canReply() ? 'Clear or reply' : 'Clear'}</button>`).join('')}</div>` : '';
     }).join('') : '<p class="note good" style="margin-top:18px">Nothing is waiting.</p>';
     document.querySelectorAll('[data-req]').forEach(b => { b.onclick = () => openRequest(b.dataset.req); });
+    document.querySelectorAll('[data-clear]').forEach(b => { b.onclick = () => clearRequest(rows.find(r => String(r.id) === b.dataset.clear)); });
   } catch (e) { if (at === screenNo || e.signedOut) { $('#open').innerHTML = ''; showProblem(e); } }
+}
+
+// Two taps clear a request, without going through its list of bins. On a closed one only the note is left to change.
+function clearRequest(r) {
+  const open = r.status === 'pending', at = start(!open ? 'Note' : canReply() ? 'Clear or reply' : 'Clear request', `<div class="card"><strong>${askTitle(r)}</strong><br><b>${ASK_WAY[r.direction]}</b><div class="reqlines">${askLines({ ...r, reply: null })}</div></div>
+    ${replyBox(r)}<div id="problem"></div>${open ? `${button('done', 'Done, clear it', 'go')}${button('nope', 'Not doing it, clear it')}` : ''}${canReply() ? button('only', open ? 'Only send the note' : 'Save the note', open ? 'plain' : 'go') : ''}
+    ${open ? `<p class="muted" style="margin-top:18px">Clearing moves no bins in the app. If you moved bins for it, tick them first, so the app knows where they are.</p>${button('tick', 'I moved bins for it')}` : ''}`);
+  setBack(requestsHome);
+  unsaved = () => replyText(r) !== null;
+  const send = (btn, then, said) => busy(btn, async () => {
+    const reply = replyText(r);
+    if (then === 'reply' && reply === null) throw new Error(r.reply ? 'The note is the same as before.' : 'Please write a note first.');
+    if (canReply()) await api.run('answer_request', { p_id: r.id, p_then: then, p_reply: reply, p_bins: [], p_to: null, p_on: null });
+    else if (then === 'done') await api.run('do_request', { p_id: r.id, p_bins: [], p_to: null, p_on: null, p_done: true });
+    else await api.run('cancel_request', { p_id: r.id });
+    toast(said + (then !== 'reply' && reply ? ', note sent' : ''));
+    if (at === screenNo) requestsHome();
+  });
+  const on = (id, fn) => { if ($(id)) $(id).onclick = fn; };
+  on('#done', ev => send(ev.currentTarget, 'done', 'Request cleared'));
+  on('#nope', ev => send(ev.currentTarget, 'cancel', 'Request cleared'));
+  on('#only', ev => send(ev.currentTarget, 'reply', open ? 'Note sent' : 'Note saved'));
+  on('#tick', () => leave(() => openRequest(r.id)));
 }
 
 function askForBins(r = null) {
@@ -1370,14 +1404,15 @@ async function openRequest(id) {
   const from = lists.locations.filter(l => fits.some(b => b.location_code === l.code)), ticked = new Set(), short = n => n.replace('Offsite Storage', 'Offsite');
   const left = r.how_many ? Math.max(r.how_many - r.moved_bins.length, 0) : 0;
   let more = false;
-  main.innerHTML = `<div class="card"><strong>${askTitle(r)}</strong><br><b>${ASK_WAY[r.direction]}</b><div class="reqlines">${askLines(r)}</div>${r.moved_bins.length ? `<small class="muted">Moved: ${r.moved_bins.map(esc).join(', ')}</small>` : ''}</div>
+  main.innerHTML = `<div class="card"><strong>${askTitle(r)}</strong><br><b>${ASK_WAY[r.direction]}</b><div class="reqlines">${askLines(r)}</div>${r.moved_bins.length ? `<small class="muted">Moved: ${r.moved_bins.map(esc).join(', ')}</small>` : ''}<button type="button" class="soft" id="clear">${canReply() ? 'Clear or reply' : 'Clear this request'}</button></div>
     <h2>Which bins did you move?</h2><p class="muted">${toStore ? 'First Out and oldest bins are first.' : 'Newest bins are first, so the oldest stay at the store.'} Tick what you really moved. Any bin is fine. Check each one against its label, and tap <b>Fix</b> if something is wrong.</p>
     ${from.length > 1 ? radios('from', 'Show bins in', [{ value: '', text: 'All' }, ...from.map(l => ({ value: l.code, text: short(l.name) }))], '') : ''}
     <div id="fits"></div><div class="field"><label for="bin">Add another bin #</label><input id="bin" class="binno" inputmode="numeric" maxlength="3" autocomplete="off" placeholder="000"></div><div id="addproblem"></div>
-    ${radios('to', 'Where did they go?', binPlaces().filter(l => l.is_storage !== toStore).map(l => ({ value: l.code, text: short(l.name) })), toStore ? 'BR' : null)}${dateField('Date moved')}
+    ${radios('to', 'Where did they go?', binPlaces().filter(l => l.is_storage !== toStore).map(l => ({ value: l.code, text: short(l.name) })), toStore ? 'BR' : null)}${dateField('Date moved')}${replyBox(r)}
     <div id="problem"></div><button class="go" id="finish"></button>${button('part', '')}
-    <h2>Or</h2>${button('change', 'Change this request')}${button('already', 'Already taken care of')}${button('cancel', 'Cancel this request')}`;
-  unsaved = () => ticked.size > 0;
+    <h2>Or</h2>${button('change', 'Change this request')}`;
+  const undone = () => ticked.size > 0 || replyText(r) !== null;
+  unsaved = undone;
   const draw = () => {
     const place = picked('from'), show = fits.filter(b => !place || b.location_code === place || ticked.has(b.bin_no)), first = more ? show : show.filter((b, i) => i < 10 || ticked.has(b.bin_no));
     let hint = left;
@@ -1409,11 +1444,12 @@ async function openRequest(id) {
     wireDetails();
     if (!isFull) $('#date').value = '';   // the date on the label, not today
     const typed = unsaved;
-    unsaved = () => ticked.size > 0 || typed();
+    const hadNote = replyText(r) !== null;
+    unsaved = () => ticked.size > 0 || hadNote || typed();
     const close = () => {
       if (at !== screenNo) return;
       main.replaceChildren(held); header(title, true); setBack(requestsHome);
-      unsaved = () => ticked.size > 0;
+      unsaved = undone;
       $('#addproblem').innerHTML = ''; draw(); $('#bin').scrollIntoView({ block: 'center' });
     };
     $('#back').onclick = () => { if (!typed() || confirm('Leave without saving?')) close(); };
@@ -1469,16 +1505,15 @@ async function openRequest(id) {
   const save = (btn, done) => busy(btn, async () => {
     const n = ticked.size, to = picked('to');
     if (!to) throw new Error('Please pick where the bins went.');
-    const late = await api.run('do_request', { p_id: r.id, p_bins: [...ticked], p_to: to, p_on: $('#date').value || null, p_done: done });
+    const moved = { p_id: r.id, p_bins: [...ticked], p_to: to, p_on: $('#date').value || null };
+    const late = canReply() ? await api.run('answer_request', { ...moved, p_then: done ? 'done' : 'moved', p_reply: replyText(r) }) : await api.run('do_request', { ...moved, p_done: done });
     toast(`${plural(n, 'bin')} moved${done ? ', request done' : ''}`);
     if (at === screenNo) requestsHome(lateNote('Moved', late || []));
   });
   $('#finish').onclick = ev => save(ev.currentTarget, true);
   $('#part').onclick = ev => save(ev.currentTarget, false);
   $('#change').onclick = () => leave(() => askForBins(r));
-  const close = (btn, sure, action, args, said) => { if (confirm(sure)) busy(btn, async () => { await api.run(action, args); toast(said); if (at === screenNo) requestsHome(); }); };
-  $('#already').onclick = ev => close(ev.currentTarget, 'Clear this request without moving any bins in the app?', 'do_request', { p_id: r.id, p_bins: [], p_to: null, p_on: null, p_done: true }, 'Request done');
-  $('#cancel').onclick = ev => close(ev.currentTarget, 'Cancel this request?', 'cancel_request', { p_id: r.id }, 'Request cancelled');
+  $('#clear').onclick = () => leave(() => clearRequest(r));
   draw();
 }
 
