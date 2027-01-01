@@ -263,3 +263,10 @@ td:has(.inrow), td:has(.inrow) ~ td { vertical-align: middle; }
 .barlist { display: grid; gap: 8px; } .barlist label { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0; padding: 7px 8px 7px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); }
 .barlist small { display: block; color: var(--muted); font-size: 14px; font-weight: 400; } .barlist input { flex: none; width: 84px; text-align: center; font-size: 22px; font-weight: 700; }
 .barlist ~ .plain { margin-top: 18px; } #sofar { margin: 0 0 8px; }
+
+/* Events: the color says what kind it is */
+.ic.events { background: #3b628a; }
+.month { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 8px; margin-bottom: 14px; } .month h2 { margin: 0; text-align: center; } .month button { width: auto; margin: 0; padding: 0 12px; }
+.events em:not(.going) { display: inline-block; margin: 4px 6px 0 0; padding: 2px 10px; border-radius: 99px; font-style: normal; font-size: 14px; font-weight: 700; background: var(--chip); }
+.events .sale em:not(.going), .events em.sale { background: var(--ask-bg); color: var(--ask); } .events .clear em:not(.going), .events em.clear { background: var(--bad-bg); color: var(--bad); } .events .buy em:not(.going), .events em.buy { background: var(--good-bg); color: var(--good); }
+.events h2 { margin-top: 0; } .events .over b { color: var(--muted); } .said { white-space: pre-line; overflow-wrap: anywhere; }

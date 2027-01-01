@@ -1,6 +1,6 @@
-import { supabaseApi } from './api.js?v=58';   // raise v here, on the next line and in index.html with every update
-import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=58';
-import { writeXlsx, readXlsx, fromSerial } from './excel.js?v=58';
+import { supabaseApi } from './api.js?v=59';   // raise v here, on the next line and in index.html with every update
+import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=59';
+import { writeXlsx, readXlsx, fromSerial } from './excel.js?v=59';
 
 const cfg = window.BSM_CONFIG;
 const $ = (s, el = document) => el.querySelector(s);
@@ -23,6 +23,7 @@ const ICONS = {
   run: '<path d="M3 13L16 4l13 9v15H3z"/><path d="M10 20.500h11M17 16.500l4 4-4 4"/>',
   backup: '<path d="M16 3v15M10 12.500l6 6 6-6"/><path d="M4 20v8h24v-8"/>',
   bars: '<path d="M3 8h26M6 8v20M26 8v20"/><path d="M13 8v4M19 8v4M10.500 23v-8l2.500-3 2.500 3v8zM16.500 23v-8l2.500-3 2.500 3v8z"/>',
+  events: '<path d="M4 7h24v21H4zM4 13h24M10 3v7M22 3v7"/><path d="M10 18h3M19 18h3M10 23h3M19 23h3"/>',
   camera: '<path d="M4 10h6l2-4h8l2 4h6v16H4z"/><circle cx="16" cy="17.500" r="5"/>',
   home: '<path d="M4 15L16 5l12 10M7 13v14h18V13M13 27v-8h6v8"/>',
   onhand: '<path d="M5 9l11-5 11 5v14l-11 5-11-5zM5 9l11 5 11-5M16 14v14"/>',
@@ -248,7 +249,7 @@ function home() {
     <div class="tiles">${[['new', 'New bin', 'A full bin, ready to log'], ['move', 'Move bins', 'To or from storage'],
       ['empty', 'Empty bin', 'To the floor or tossed'], ['edit', 'Look up / Edit', 'Find or fix a bin']].map(([k, t, d]) =>
       `<button data-go="${k}">${icon(k)}<b>${t}</b><small>${d}</small></button>`).join('')}</div>
-    <div id="barsdue"></div>
+    <div id="barsdue"></div><div id="nextevent"></div>
     ${lists.runs ? `<div class="rows one"><button data-go="run">${icon('run')}<span><b>Storage run</b><small>${going ? `<em class="going">${going.sent ? 'Waiting to save' : 'Not finished'} · ${plural(Object.keys(going.picks).length, 'bin')}</em>` : 'Plan a trip to or from storage'}</small></span></button></div>` : ''}
     ${lists.requests ? `<div class="rows one"><button data-go="requests">${icon('request')}<span><b>Bin requests</b><small id="waiting">Ask for bins, or send some to storage</small></span></button></div>` : ''}
     ${lists.sheets ? `<div class="rows one"><button data-go="sheets">${icon('sheet')}<span><b>Paper sheets</b><small>${lists.reader ? 'Take a photo, check it and save it' : 'Check a written sheet and save it'}</small></span></button></div>` : ''}
@@ -259,7 +260,7 @@ function home() {
   const go = { new: newBin, move: moveBins, empty: emptyBin, edit: editBin, sheets: sheetsHome, requests: requestsHome, run: runHome };
   document.querySelectorAll('[data-go]').forEach(b => { b.onclick = () => go[b.dataset.go](); });
   document.querySelectorAll('[name=look]').forEach(r => { r.onchange = () => LOOK.set(r.value); });
-  waitingRequests(); barsDue(); backupDue();
+  waitingRequests(); eventsRow(); barsDue(); backupDue();
   wireFold('latest', 'recent', LATEST, () => { $('#recent').innerHTML = '<p class="muted">Loading…</p>'; latestChanges(at); });
 }
 async function latestChanges(at) {
@@ -2472,6 +2473,65 @@ async function report(kind, sub = null) {
   if ($('#where')) $('#where').onchange = draw;
   $('#print').onclick = () => print();
   draw();
+}
+
+// ---------------------------------------------------------------- events
+// The store's calendar, read only: it is uploaded and changed in the operations app. Needs setup file 0020, and the calendar in the same database.
+// The last one read stays on the phone, so Home shows it at once and it can be looked up without a signal.
+const EVENTS = () => `bsm-events-${cfg.env}-${me.id}`;
+const KINDS = [['sale', /sale|drop/i], ['clear', /clearance/i], ['buy', /buy/i], ['day', /holiday/i]], kindOf = e => KINDS.find(([, is]) => is.test(e.type))?.[0] ?? 'other';
+const dayName = d => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' });
+const daysTo = d => Math.round((new Date(`${d}T12:00:00Z`) - new Date(`${today()}T12:00:00Z`)) / 864e5);
+const eventDays = e => e.end > e.start ? `${dayName(e.start)} to ${dayName(e.end)}` : dayName(e.start);
+const isOn = e => e.start <= today() && e.end >= today();
+const howSoon = e => { const n = daysTo(e.start); return isOn(e) ? (e.end > today() ? `On now, until ${dayName(e.end)}` : 'Today') : n === 1 ? 'Tomorrow' : n > 0 ? `In ${n} days` : ''; };
+// null = no calendar in this database, so events stay hidden
+async function readEvents() { const list = await api.run('event_calendar', {}); store(EVENTS(), list); return list; }
+// The next sale, clearance or drop, not buy drives or holidays (owner). Something running for weeks doesn't hide what comes next.
+const nextEvent = list => list.find(e => ['sale', 'clear'].includes(kindOf(e)) && e.end >= today() && (e.start >= today() || daysTo(e.end) < 2));
+async function eventsRow() {
+  if (!(lists.setup >= 20)) return;
+  const at = screenNo, draw = list => {
+    if (!list) { $('#nextevent').innerHTML = ''; return; }
+    const e = nextEvent(list);
+    $('#nextevent').innerHTML = `<div class="rows one"><button id="toevents">${icon('events')}<span><b>Events</b><small>${e ? `Next: ${esc(e.name)}` : 'The store\'s calendar'}</small>${e ? `<em class="going">${isOn(e) ? '' : `${dayName(e.start)} · `}${howSoon(e)}</em>` : ''}</span></button></div>`;
+    $('#toevents').onclick = () => events();
+  };
+  const kept = stored(EVENTS());
+  draw(kept);
+  try { const list = await readEvents(); if (at === screenNo && JSON.stringify(list) !== JSON.stringify(kept)) draw(list); }
+  catch (e) { if (e.signedOut) showProblem(e); }   // the list on the phone stays
+}
+async function events(month = today().slice(0, 7)) {
+  section = 'home';
+  const at = start('Events', `<div class="month"><button type="button" class="plain" id="prev" aria-label="Month before">‹ Prev</button><h2 id="month" aria-live="polite"></h2><button type="button" class="plain" id="next" aria-label="Month after">Next ›</button></div>
+    <div id="problem"></div><div id="list"><p class="muted">Loading…</p></div><p class="muted">To change an event, use the operations app.</p>`);
+  let list = stored(EVENTS());
+  const draw = () => {
+    $('#month').textContent = new Date(`${month}-15T12:00:00Z`).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'long', year: 'numeric' });
+    if (!list) return;
+    const here = list.filter(e => e.start.slice(0, 7) <= month && e.end.slice(0, 7) >= month);
+    $('#list').innerHTML = here.length ? `<div class="rows events">${here.map(e => `<button data-event="${e.id}" class="${kindOf(e)}${e.end < today() ? ' over' : ''}"><span><b>${esc(e.name)}</b><small>${eventDays(e)}</small><em>${esc(e.type || 'Event')}</em>${isOn(e) ? '<em class="going">Now</em>' : ''}</span></button>`).join('')}</div>` : '<p>Nothing on the calendar this month.</p>';
+    document.querySelectorAll('[data-event]').forEach(b => { b.onclick = () => oneEvent(here.find(e => String(e.id) === b.dataset.event), month); });
+  };
+  const go = n => { const d = new Date(`${month}-15T12:00:00Z`); d.setUTCMonth(d.getUTCMonth() + n); month = d.toISOString().slice(0, 7); draw(); };
+  $('#prev').onclick = () => go(-1); $('#next').onclick = () => go(1);
+  draw();
+  try {
+    const fresh = await readEvents(); if (at !== screenNo) return;
+    if (!fresh) { $('#list').innerHTML = '<p>There is no calendar here yet.</p>'; return; }
+    if (JSON.stringify(fresh) !== JSON.stringify(list)) { list = fresh; draw(); }
+  } catch (e) {
+    if (at !== screenNo && !e.signedOut) return;
+    if (!list) $('#list').innerHTML = '';
+    if (list && (e.offline || e.paused)) $('#problem').innerHTML = '<p class="note warn">No connection. This is the calendar this phone saw last.</p>'; else showProblem(e);
+  }
+}
+function oneEvent(e, month) {
+  start('Event', `<div class="events"><h2 class="${kindOf(e)}">${esc(e.name)}</h2><p>${eventDays(e)}${howSoon(e) ? `<br><b>${howSoon(e)}</b>` : ''}</p><em class="${kindOf(e)}">${esc(e.type || 'Event')}</em></div>
+    ${e.notes ? `<h2>Details</h2><p class="said">${esc(e.notes)}</p>` : ''}<h2>Staff notes</h2><p class="${e.staff ? 'said' : 'muted'}">${esc(e.staff || 'No notes yet.')}</p>
+    <p class="muted">Notes and changes are made in the operations app.</p>`);
+  setBack(() => events(month));
 }
 
 // ---------------------------------------------------------------- bar counts
