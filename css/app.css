@@ -257,3 +257,9 @@ td:has(.inrow), td:has(.inrow) ~ td { vertical-align: middle; }
 .hello.part { margin-top: 30px; } #checks ul.list + .plain { margin-top: 10px; } ul.list li[hidden] { display: none; }
 /* Light or dark, at the bottom of Home */
 .lightdark { margin: 30px 0 0; } .lightdark legend { color: var(--muted); font-size: 15px; } .lightdark .choices { flex-wrap: nowrap; }
+
+/* Bar counts */
+.ic.bars { background: #74496b; }
+.barlist { display: grid; gap: 8px; } .barlist label { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0; padding: 7px 8px 7px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); }
+.barlist small { display: block; color: var(--muted); font-size: 14px; font-weight: 400; } .barlist input { flex: none; width: 84px; text-align: center; font-size: 22px; font-weight: 700; }
+.barlist ~ .plain { margin-top: 18px; } #sofar { margin: 0 0 8px; }

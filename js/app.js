@@ -1,11 +1,12 @@
-import { supabaseApi } from './api.js?v=57';   // raise v here, on the next line and in index.html with every update
-import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=57';
+import { supabaseApi } from './api.js?v=58';   // raise v here, on the next line and in index.html with every update
+import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=58';
+import { writeXlsx, readXlsx, fromSerial } from './excel.js?v=58';
 
 const cfg = window.BSM_CONFIG;
 const $ = (s, el = document) => el.querySelector(s);
 const main = $('#main'), top_ = $('#top');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const COLORS = { Orange: '#f08a24', Green: '#4aa574', White: '#fff', Yellow: '#f5d327', Pink: '#f29abf', Cream: '#f6ecd0' };
+const COLORS = { Orange: '#f08a24', Green: '#4aa564', White: '#fff', Yellow: '#f5d327', Pink: '#f29abf', Cream: '#f6ecd0' };
 
 // Small line drawings of a storage bin and what happens to it
 const BIN = 'M5 13h22l-2.2 13H7.200z';
@@ -21,6 +22,7 @@ const ICONS = {
   request: '<path d="M2 8h16v14H2zM18 13h6l6 5v4H18"/><circle cx="8" cy="23.500" r="2.500"/><circle cx="24" cy="23.500" r="2.500"/>',
   run: '<path d="M3 13L16 4l13 9v15H3z"/><path d="M10 20.500h11M17 16.500l4 4-4 4"/>',
   backup: '<path d="M16 3v15M10 12.500l6 6 6-6"/><path d="M4 20v8h24v-8"/>',
+  bars: '<path d="M3 8h26M6 8v20M26 8v20"/><path d="M13 8v4M19 8v4M10.500 23v-8l2.500-3 2.500 3v8zM16.500 23v-8l2.500-3 2.500 3v8z"/>',
   camera: '<path d="M4 10h6l2-4h8l2 4h6v16H4z"/><circle cx="16" cy="17.500" r="5"/>',
   home: '<path d="M4 15L16 5l12 10M7 13v14h18V13M13 27v-8h6v8"/>',
   onhand: '<path d="M5 9l11-5 11 5v14l-11 5-11-5zM5 9l11 5 11-5M16 14v14"/>',
@@ -246,6 +248,7 @@ function home() {
     <div class="tiles">${[['new', 'New bin', 'A full bin, ready to log'], ['move', 'Move bins', 'To or from storage'],
       ['empty', 'Empty bin', 'To the floor or tossed'], ['edit', 'Look up / Edit', 'Find or fix a bin']].map(([k, t, d]) =>
       `<button data-go="${k}">${icon(k)}<b>${t}</b><small>${d}</small></button>`).join('')}</div>
+    <div id="barsdue"></div>
     ${lists.runs ? `<div class="rows one"><button data-go="run">${icon('run')}<span><b>Storage run</b><small>${going ? `<em class="going">${going.sent ? 'Waiting to save' : 'Not finished'} · ${plural(Object.keys(going.picks).length, 'bin')}</em>` : 'Plan a trip to or from storage'}</small></span></button></div>` : ''}
     ${lists.requests ? `<div class="rows one"><button data-go="requests">${icon('request')}<span><b>Bin requests</b><small id="waiting">Ask for bins, or send some to storage</small></span></button></div>` : ''}
     ${lists.sheets ? `<div class="rows one"><button data-go="sheets">${icon('sheet')}<span><b>Paper sheets</b><small>${lists.reader ? 'Take a photo, check it and save it' : 'Check a written sheet and save it'}</small></span></button></div>` : ''}
@@ -256,7 +259,7 @@ function home() {
   const go = { new: newBin, move: moveBins, empty: emptyBin, edit: editBin, sheets: sheetsHome, requests: requestsHome, run: runHome };
   document.querySelectorAll('[data-go]').forEach(b => { b.onclick = () => go[b.dataset.go](); });
   document.querySelectorAll('[name=look]').forEach(r => { r.onchange = () => LOOK.set(r.value); });
-  waitingRequests(); backupDue();
+  waitingRequests(); barsDue(); backupDue();
   wireFold('latest', 'recent', LATEST, () => { $('#recent').innerHTML = '<p class="muted">Loading…</p>'; latestChanges(at); });
 }
 async function latestChanges(at) {
@@ -2160,8 +2163,10 @@ async function countHome() {
   const at = start('Backstock Manager', `<p class="hello">Count</p><p class="muted">${lists.sheets ? 'Add a photo of a filled-in sheet, or pick a location and type each bin you find.' : 'Pick a location, then type each bin you find.'}</p>
     ${lists.sheets ? `<div class="rows top"><button id="paper">${icon('camera')}<span><b>Paper sheets</b><small>${lists.reader ? 'Take a photo, check it and save it' : 'Check a written sheet and save it'}</small></span></button></div>` : ''}
     <div id="problem"></div><div id="spots"><p class="muted">Loading…</p></div>
+    ${canBars() ? `<h2>On the sales floor</h2><div class="rows"><button id="tobars">${icon('bars')}<span><b>Bar count</b><small>The bars hanging on the floor, on the 1st and 15th</small>${stored(BARS()) ? '<em class="going">Not finished</em>' : ''}</span></button></div><h2>On paper</h2>` : ''}
     <div class="rows one"><button id="blank">${icon('sheet')}<span><b>Print blank sheets</b><small>To count on paper</small></span></button></div>`, false);
   if ($('#paper')) $('#paper').onclick = () => sheetsHome();
+  if ($('#tobars')) $('#tobars').onclick = () => barCount();
   $('#blank').onclick = () => blankSheets(countHome);
   let rows, shown = 8;
   // Open counts come first (5 at most, one per location), then the newest finished ones, plus one more to know if there are older
@@ -2371,7 +2376,9 @@ function reportsHome() {
   section = 'reports';
   start('Backstock Manager', `<p class="hello">Reports</p><p class="muted">Pick one to see it, then print it if you like.</p>
     <div class="rows">${Object.entries(REPORTS).map(([k, [t, d]]) => `<button data-report="${k}">${icon(k)}<span><b>${t}</b><small>${d}</small></span></button>`).join('')}
+      ${canBars() ? `<button id="tobars">${icon('bars')}<span><b>Bar counts</b><small>The bars on the floor, and what changed</small></span></button>` : ''}
       <button id="tocheck">${icon('check')}<span><b>Check the data</b><small>Looks for mistakes and bins worth a look</small><em id="howmanyodd"></em></span></button></div>`, false);
+  if ($('#tobars')) $('#tobars').onclick = () => barReport();
   $('#tocheck').onclick = () => checkData();
   const at = screenNo;
   loadOdd().then(d => { if (at !== screenNo) return; const n = d.odd.length + d.undone.length, tag = $('#howmanyodd'); tag.className = n ? 'going' : 'ok'; tag.textContent = n ? `${n} to check` : 'All good'; }, () => { /* the screen itself says what went wrong */ });
@@ -2465,6 +2472,179 @@ async function report(kind, sub = null) {
   if ($('#where')) $('#where').onchange = draw;
   $('#print').onclick = () => print();
   draw();
+}
+
+// ---------------------------------------------------------------- bar counts
+// The hanging bars on the sales floor, counted on the 1st and the 15th. Bars are not bins: the two are never added together. Needs setup file 0019.
+const canBars = () => lists.setup >= 19, BARS = () => `bsm-bars-${cfg.env}-${me.id}`;
+const barData = () => Promise.all([api.read('bar_categories', 'order=sort'), api.read('bar_counts_now', 'order=counted_on.desc,saved_at.desc,id.desc')]);
+const SECTIONS = ["Women's", "Men's"];
+const barsOf = (cats, bars, section) => cats.filter(c => !section || c.section === section).reduce((t, c) => t + (bars[c.code] ?? 0), 0);
+const barsBefore = (counts, on, not) => counts.find(c => c.id !== not && c.counted_on <= on);   // newest first
+// Worth a second look, never refused: 2 or more bars, and a third or more of the bigger number
+const bigChange = (a, b) => Math.abs(a - b) >= 2 && Math.abs(a - b) * 3 >= Math.max(a, b);
+// The newest 1st or 15th. A count made up to 3 days early is fine too.
+const barsDay = () => { const t = today(); return `${t.slice(0, 8)}${t.slice(8) >= '15' ? '15' : '01'}`; };
+const daysBefore = (d, n) => { const x = new Date(`${d}T12:00:00Z`); x.setUTCDate(x.getUTCDate() - n); return x.toISOString().slice(0, 10); };
+async function barsDue() {
+  if (!canBars()) return;
+  const at = screenNo;
+  try {
+    const [last] = await api.read('bar_counts_now', 'order=counted_on.desc&limit=1'), due = barsDay();
+    if (at !== screenNo || last?.counted_on >= daysBefore(due, 3)) return;
+    $('#barsdue').innerHTML = `<div class="rows one"><button id="countbars">${icon('bars')}<span><b>Bar count</b><small><em class="going">${stored(BARS()) ? 'Not finished' : `Due ${showDate(due)}`}</em></small></span></button></div>`;
+    $('#countbars').onclick = () => barCount();
+  } catch (e) { if (e.signedOut) showProblem(e); }   // only a reminder
+}
+
+// fix: a saved count to correct. A new count is kept on this phone until it is saved.
+async function barCount(fix = null, draft = null, focus = null) {
+  section = 'count';
+  const at = start(fix ? 'Fix bar count' : 'Bar count', '<div id="problem"></div><p class="muted" id="wait">Loading…</p>');
+  setBack(fix ? () => barReport(fix.id) : countHome);
+  let d = draft ?? (fix ? { on: fix.counted_on, bars: { ...fix.bars }, ok: {} } : stored(BARS()));
+  if (!draft) {
+    let cats, counts;
+    try { [cats, counts] = await barData(); }
+    catch (e) { if (at !== screenNo && !e.signedOut) return; if (!(e.offline || e.paused) || !d?.cats) { $('#wait')?.remove(); return showProblem(e); } }
+    if (at !== screenNo) return;
+    if (!fix && d?.key && counts?.some(c => c.sent_as === d.key)) { d = null; store(BARS(), null); toast('Your last count was saved'); }   // it got through, but the phone never heard back
+    d ??= { key: newKey(), on: today(), bars: {}, ok: {} };
+    if (cats) { d.cats = cats; d.counts = counts; }
+  }
+  const keep = () => { if (!fix && Object.keys(d.bars).length && !store(BARS(), { ...d, counts: d.counts.slice(0, 6) })) toast('This phone can\'t keep the count. Leave the app open.'); };
+  const before = () => barsBefore(d.counts, d.on, fix?.id);
+  const row = c => `<label><span>${esc(c.name)}<small data-was="${c.code}"></small></span><input data-bar="${c.code}" inputmode="numeric" pattern="[0-9]*" maxlength="3" autocomplete="off" value="${d.bars[c.code] ?? ''}"></label>`;
+  main.innerHTML = `${!fix && d.on !== today() && Object.keys(d.bars).length ? `<p class="note warn">This count is dated ${showDate(d.on)}. It was kept on this phone and isn't saved yet.</p>` : ''}
+    <p class="muted">${fix ? `Made by ${esc(fix.counted_name || 'someone')}. How it was before is kept.` : 'Count the bars hanging on the floor. Type 0 if there are none.'}</p>
+    ${dateField('Date of the count', d.on)}<div id="problem"></div>
+    ${SECTIONS.map(s => `<h2>${s}</h2><div class="barlist">${d.cats.filter(c => c.section === s).map(row).join('')}</div>`).join('')}
+    ${!fix && Object.keys(d.bars).length ? button('over', 'Start over') : ''}${fix ? button('away', 'Take this count away') : ''}
+    <div class="savebar"><p id="sofar" role="status"></p><button type="button" class="go" id="check">Check the count</button></div>`;
+  const inputs = [...document.querySelectorAll('[data-bar]')];
+  const draw = () => {
+    const was = before(), filled = Object.keys(d.bars).length;
+    d.cats.forEach(c => { $(`[data-was="${c.code}"]`).textContent = was ? `last time ${was.bars[c.code] ?? 0}` : ''; });
+    $('#sofar').innerHTML = `<b>${plural(barsOf(d.cats, d.bars), 'bar')}</b> · ${filled} of ${d.cats.length} filled in`;
+  };
+  const asIs = fix && JSON.stringify([fix.counted_on, d.cats.map(c => fix.bars[c.code])]), changed = () => JSON.stringify([d.on, d.cats.map(c => d.bars[c.code])]) !== asIs;
+  if (fix) unsaved = changed;
+  inputs.forEach((i, n) => {
+    i.oninput = () => { i.value = i.value.replace(/\D/g, ''); if (i.value === '') delete d.bars[i.dataset.bar]; else d.bars[i.dataset.bar] = Number(i.value); delete d.ok[i.dataset.bar]; keep(); draw(); };
+    i.onfocus = () => i.select();
+    i.onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); (inputs[n + 1] || $('#check')).focus(); } };
+  });
+  $('#date').onchange = ev => { if (ev.target.value) { d.on = ev.target.value; d.ok = {}; keep(); draw(); } };
+  if ($('#over')) $('#over').onclick = () => { if (confirm('Clear this count and start over? It has not been saved.')) { store(BARS(), null); barCount(); } };
+  if ($('#away')) $('#away').onclick = ev => { if (confirm(`Take away the bar count of ${showDate(fix.counted_on)}? It will no longer show in the app or the spreadsheet.`)) busy(ev.target, async () => { await api.run('remove_bar_count', { p_id: fix.id }); unsaved = null; toast('Count taken away'); barReport(); }); };
+  $('#check').onclick = () => {
+    if (!Object.keys(d.bars).length) return showProblem(new Error('Type at least one number first.'));
+    if (!$('#date').value || d.on > today()) return showProblem(new Error('Please check the date of the count.'));
+    barCheck(d, fix, changed);
+  };
+  draw();
+  if (focus) { const i = $(`[data-bar="${focus}"]`); i.scrollIntoView({ block: 'center' }); i.focus(); }
+}
+function barCheck(d, fix, changed) {
+  const at = start('Check the count', '<div id="asks"></div><div id="problem"></div><div id="sum"></div>'), was = barsBefore(d.counts, d.on, fix?.id);
+  const back = focus => barCount(fix, d, focus);
+  setBack(() => back()); if (fix) unsaved = null;
+  const keep = () => { if (!fix) store(BARS(), { ...d, counts: d.counts.slice(0, 6) }); };
+  const twin = d.counts.find(c => c.id !== fix?.id && c.counted_on === d.on);
+  const draw = () => {
+    const asks = d.cats.flatMap(c => { const n = d.bars[c.code], old = was?.bars[c.code] ?? 0;
+      if (n == null) return [[c.code, `<b>${esc(c.name)}</b> was left blank. Are there none?${was ? ` Last time there were ${old}.` : ''}`, 'None, 0 bars', 'Type the number']];
+      return was && d.ok[c.code] !== n && bigChange(n, old) ? [[c.code, `<b>${esc(c.name)}</b> went from ${old} to ${n}. Is that right?`, `Yes, ${n}`, 'Fix it']] : []; });
+    if (twin && d.ok.twin !== twin.id) asks.unshift(['twin', `There is already a count for ${showDate(d.on)}, by ${esc(twin.counted_name || 'someone')}: ${plural(twin.total, 'bar')}.`, 'Keep both', 'See that one']);
+    $('#asks').innerHTML = asks.length ? asks.map(([k, q, yes, no]) => `<div class="card ask" data-ask="${k}"><p style="margin:0 0 4px">${q}</p><div class="pair"><button type="button" class="plain" data-yes="${k}">${yes}</button><button type="button" class="plain" data-no="${k}">${no}</button></div></div>`).join('')
+      : '<p class="note good">Every box is filled in.</p>';
+    $('#sum').innerHTML = `<ul class="list">${SECTIONS.map(s => `<li><span>${s}</span><b>${barsOf(d.cats, d.bars, s)}</b></li>`).join('')}<li><span><b>All bars</b>${was ? `<small>${showDate(was.counted_on)}: ${was.total}</small>` : ''}</span><b>${barsOf(d.cats, d.bars)}</b></li></ul>
+      <p class="muted">${showDate(d.on)}${asks.length ? ` · ${plural(asks.length, 'question')} to answer first` : ''}</p>${`<button type="button" class="go" id="save"${asks.length ? ' disabled' : ''}>Save the count</button>`}`;
+    document.querySelectorAll('[data-yes]').forEach(b => { b.onclick = () => { const k = b.dataset.yes; if (k === 'twin') d.ok.twin = twin.id; else d.ok[k] = d.bars[k] ??= 0; keep(); draw(); }; });
+    document.querySelectorAll('[data-no]').forEach(b => { b.onclick = () => b.dataset.no === 'twin' ? barReport(twin.id) : back(b.dataset.no); });
+    $('#save').onclick = ev => busy(ev.target, async () => {
+      const bars = Object.fromEntries(d.cats.map(c => [c.code, d.bars[c.code]])), id = fix ? fix.id : await api.run('save_bar_count', { p_sent_as: d.key, p_on: d.on, p_bars: bars });
+      if (fix && changed()) await api.run('fix_bar_count', { p_id: fix.id, p_on: d.on, p_bars: bars });
+      if (!fix) store(BARS(), null);
+      toast(fix ? 'Count fixed' : 'Bar count saved'); if (at === screenNo) barReport(id);
+    });
+  };
+  draw();
+}
+
+// One count beside the one before it. No id: the newest.
+async function barReport(id) {
+  section = 'reports';
+  const at = start('Bar counts', '<div id="problem"></div><p class="muted" id="wait">Loading…</p>');
+  setBack(reportsHome);
+  let cats, counts;
+  try { [cats, counts] = await barData(); } catch (e) { if (at === screenNo || e.signedOut) { $('#wait')?.remove(); showProblem(e); } return; }
+  if (at !== screenNo) return;
+  const c = counts.find(x => String(x.id) === String(id)) || counts[0], was = c && barsBefore(counts.slice(counts.indexOf(c) + 1), c.counted_on), mine = c && (me.role === 'owner' || c.counted_by === me.id);
+  const old = me.role === 'owner' ? button('bring', 'Bring over the old counts') : '';
+  if (!c) {
+    main.innerHTML = `<div id="problem"></div><p class="note good">No bar counts yet.</p>${button('first', 'Count the bars', 'go')}${old}`;
+    $('#first').onclick = () => barCount(); if ($('#bring')) $('#bring').onclick = () => bringBars(); return;
+  }
+  const diff = n => n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '', lines = s => cats.filter(k => k.section === s);
+  const line = (name, n, o) => [name, `<b>${n}</b>`, ...(was ? [o, diff(n - o)] : [])], heads = ['Category', showDate(c.counted_on), ...(was ? [showDate(was.counted_on), 'Change'] : [])];
+  const moved = was ? cats.map(k => [k, c.bars[k.code] - (was.bars[k.code] ?? 0)]).filter(x => x[1]).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])) : [];
+  main.innerHTML = `<div id="problem"></div><button class="go noprint" id="print">Print</button>
+    <div id="paper"><div class="papertop">${LOGO}<h1>Bar count</h1><p>Style Encore Chesapeake · ${showDate(c.counted_on)} · ${plural(c.total, 'bar')} · by ${esc(c.counted_name || 'someone')}${c.fixed_at ? ` · fixed ${storeDate(c.fixed_at)} by ${esc(c.fixed_by)}` : ''}${cfg.env === 'live' ? '' : ' · TEST DATA'}</p></div>
+    ${was ? `<h2>What changed</h2>${moved.length ? `<ul class="list changes">${moved.map(([k, n]) => `<li><span>${esc(k.name)}</span><b>${was.bars[k.code] ?? 0} to ${c.bars[k.code]} (${diff(n)})</b></li>`).join('')}</ul>` : '<p>Nothing. Every number is the same as last time.</p>'}` : ''}
+    ${SECTIONS.map(s => `<h2>${s}</h2>${table(heads, [...lines(s).map(k => line(esc(k.name), c.bars[k.code], was?.bars[k.code] ?? 0)), line('<b>Total</b>', barsOf(cats, c.bars, s), was ? barsOf(cats, was.bars, s) : 0)])}`).join('')}
+    <h2>All bars: ${c.total}${was ? ` <small>was ${was.total}</small>` : ''}</h2></div>
+    <div class="noprint">${mine ? button('fix', 'Fix this count') : `<p class="muted">To fix this count, ask an admin${c.counted_by ? ` or ${esc(c.counted_name.split(' ')[0])}` : ''}.</p>`}
+      ${button('again', 'New bar count')}${button('sheet', 'Get the spreadsheet')}<p class="muted">An Excel file with every count, for the floor analysis.</p>
+      ${counts.length > 1 ? `<h2>Every count</h2><ul class="list">${counts.map(x => `<li><span><b>${showDate(x.counted_on)}</b><small>${esc(x.counted_name || '')}</small></span><b>${x.total}</b>${x === c ? '<small>Showing</small>' : `<button data-count="${x.id}">See</button>`}</li>`).join('')}</ul>` : ''}${old}</div>`;
+  $('#print').onclick = () => print(); $('#again').onclick = () => barCount();
+  if ($('#fix')) $('#fix').onclick = () => barCount(c);
+  if ($('#bring')) $('#bring').onclick = () => bringBars();
+  document.querySelectorAll('[data-count]').forEach(b => { b.onclick = () => barReport(b.dataset.count); });
+  $('#sheet').onclick = async () => { try { await handOver(barSheet(cats, counts)); } catch { showProblem(new Error('The spreadsheet did not open. Please try again.')); } };
+}
+// The same columns as the old Google Sheet, oldest first: the floor analysis finds them by name and reads the last row
+function barSheet(cats, counts) {
+  const time = t => new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/New_York', dateStyle: 'short', timeStyle: 'medium' }).format(new Date(t));
+  const rows = [...counts].reverse().map(c => [{ time: time(c.saved_at) }, { date: c.counted_on }, c.counted_name || '', ...cats.map(k => c.bars[k.code]), ...SECTIONS.map(s => barsOf(cats, c.bars, s)), c.total]);
+  return new File([writeXlsx('Bar Count', [['Timestamp', 'Date', 'Counted By', ...cats.map(k => k.name), "Women's Total", "Men's Total", 'Total Bars'], ...rows])], `Bar Count ${today()}.xlsx`, { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+}
+
+// Reads the "Bar Count" tab of the old Google Sheet. Nothing is saved here; each line says what looks odd.
+function oldBars(rows, cats, counts) {
+  const top = rows.findIndex(r => r.includes('Total Bars') && r.includes('Sweaters')), heads = rows[top] ?? [], at = n => heads.indexOf(n), stamp = v => typeof v === 'number' ? fromSerial(v) : null;
+  const where = Object.fromEntries(cats.map(c => [c.code, (c.code === 'm_pants' ? ["Men's Pants", "Men's Other Pants", "Men's Denim"] : [c.name]).map(at).filter(i => i >= 0)]));
+  if (top < 0 || at('Timestamp') < 0 || Object.values(where).some(w => !w.length)) throw new Error('No bar counts were found in this file. It should have a "Bar Count" tab with the 20 categories across the top.');
+  const list = rows.slice(top + 1).filter(r => stamp(r[at('Timestamp')])).map(r => {
+    const row = stamp(r[at('Timestamp')]), typed = stamp(r[at('Date')])?.slice(0, 10) ?? row.slice(0, 10), on = typed > row.slice(0, 10) ? row.slice(0, 10) : typed;   // the old app's date ran a day ahead in the evening
+    const bars = Object.fromEntries(Object.entries(where).map(([k, w]) => [k, w.reduce((t, i) => t + Math.round(Number(r[i]) || 0), 0)]));
+    return { row, on, moved: on !== typed, name: String(r[at('Counted By')] ?? '').trim(), bars, total: barsOf(cats, bars), here: counts.some(c => c.old_row === row) };
+  }).sort((a, b) => a.row.localeCompare(b.row));
+  // entered again within 12 hours: that is how the old app fixed a count, so the later one counts
+  list.forEach((x, i) => { const next = list[i + 1]; x.again = !!next && new Date(`${next.row.replace(' ', 'T')}Z`) - new Date(`${x.row.replace(' ', 'T')}Z`) < 432e5; x.tick = !x.here && !x.again && x.total > 0; });
+  return list;
+}
+async function bringBars() {
+  const at = start('Old bar counts', `<p>Do this once, on a computer. Nothing is saved until you have looked at the list.</p>
+    <ol class="tips"><li>Open the old app's Google Sheet.</li><li>Pick <b>File</b>, <b>Download</b>, <b>Microsoft Excel (.xlsx)</b>.</li><li>Choose that file here.</li></ol>
+    <label class="go filepick">Choose the Excel file<input type="file" id="file" accept=".xlsx"></label><div id="problem" style="margin-top:14px"></div><div id="found"></div>`);
+  setBack(() => barReport());
+  $('#file').onchange = async ev => {
+    const file = ev.target.files[0]; ev.target.value = ''; if (!file) return;
+    $('#problem').innerHTML = ''; $('#found').innerHTML = '<p class="muted">Reading…</p>';
+    try {
+      const [cats, counts] = await barData(), list = oldBars(await readXlsx(file, 'Bar Count'), cats, counts);
+      if (at !== screenNo) return;
+      const left = list.filter(x => !x.here);
+      $('#found').innerHTML = `<h2>${plural(list.length, 'count')} found</h2><p class="muted">Men's Denim and Men's Other Pants are added together as Men's Pants.${list.length > left.length ? ` ${list.length - left.length} already in the app.` : ''}</p>
+        ${left.length ? `<ul class="list">${left.map((x, i) => `<li><label class="check"><input type="checkbox" data-old="${i}"${x.tick ? ' checked' : ''}><span><b>${showDate(x.on)}</b> · ${plural(x.total, 'bar')}<small>${esc(x.name)}${
+          x.total ? '' : ' · empty'}${x.again ? ' · entered again soon after' : ''}${x.moved ? ' · the old app said a day later' : ''}</small></span></label></li>`).join('')}</ul><div style="height:14px"></div>${button('save', '', 'go')}` : '<p class="note good">They are all in the app already.</p>'}`;
+      if (!left.length) return;
+      const ticked = () => left.filter((_, i) => $(`[data-old="${i}"]`).checked), name = () => { $('#save').textContent = `Bring over ${plural(ticked().length, 'count')}`; $('#save').disabled = !ticked().length; };
+      document.querySelectorAll('[data-old]').forEach(x => { x.onchange = name; }); name();
+      $('#save').onclick = e => busy(e.target, async () => { const n = await api.run('import_bar_counts', { p_rows: ticked().map(({ row, on, name, bars }) => ({ row, on, name, bars })) }); toast(`${plural(n, 'count')} brought over`); if (at === screenNo) barReport(); });
+    } catch (e) { if (at === screenNo || e.signedOut) { $('#found').innerHTML = ''; showProblem(e); } }
+  };
 }
 
 // ---------------------------------------------------------------- check the data
@@ -2846,7 +3026,7 @@ async function keepCopy() {
     const html = await fetch(`${location.pathname}?keep=${Date.now()}`, { cache: 'no-store' });
     const copy = html.clone();
     if (!html.ok || !(await html.text()).includes(`js/app.js?v=${VERSION}"`)) return;   // a newer version is already out
-    await c.addAll([...['css/app.css', 'js/look.js', 'js/config.js', 'js/app.js', 'js/api.js', 'js/photos.js'].map(f => `${f}?v=${VERSION}`), 'logo.png?v=1', 'mark.png?v=1', 'icon.png?v=2']);
+    await c.addAll([...['css/app.css', 'js/look.js', 'js/excel.js', 'js/config.js', 'js/app.js', 'js/api.js', 'js/photos.js'].map(f => `${f}?v=${VERSION}`), 'logo.png?v=1', 'mark.png?v=1', 'icon.png?v=2']);
     await c.put(page, copy);   // last: this marks the copy as complete
   }
   // the test and live apps are on the same site, so each only clears its own old copies (names without test or live are from before 0017)
