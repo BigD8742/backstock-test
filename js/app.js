@@ -1,11 +1,11 @@
-import { supabaseApi } from './api.js?v=56';   // raise v here, on the next line and in index.html with every update
-import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=56';
+import { supabaseApi } from './api.js?v=57';   // raise v here, on the next line and in index.html with every update
+import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=57';
 
 const cfg = window.BSM_CONFIG;
 const $ = (s, el = document) => el.querySelector(s);
 const main = $('#main'), top_ = $('#top');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const COLORS = { Orange: '#f08a24', Green: '#4aa564', White: '#fff', Yellow: '#f5d327', Pink: '#f29abf', Cream: '#f6ecd0' };
+const COLORS = { Orange: '#f08a24', Green: '#4aa574', White: '#fff', Yellow: '#f5d327', Pink: '#f29abf', Cream: '#f6ecd0' };
 
 // Small line drawings of a storage bin and what happens to it
 const BIN = 'M5 13h22l-2.2 13H7.200z';
@@ -251,9 +251,11 @@ function home() {
     ${lists.sheets ? `<div class="rows one"><button data-go="sheets">${icon('sheet')}<span><b>Paper sheets</b><small>${lists.reader ? 'Take a photo, check it and save it' : 'Check a written sheet and save it'}</small></span></button></div>` : ''}
     <div id="backupdue"></div>
     ${foldBar('latest', 'Latest changes', 'recent')}
-    <div class="ed">${icon('ed')}<span><b>Ask Ed</b><small>Your inventory assistant. He moves in once counts and reports are done.</small></span></div>`, false);
+    <div class="ed">${icon('ed')}<span><b>Ask Ed</b><small>Your inventory assistant. He moves in once counts and reports are done.</small></span></div>
+    <div class="lightdark">${radios('look', 'Light or dark, on this phone', [{ value: 'phone', text: 'Automatic' }, { value: 'light', text: 'Light' }, { value: 'dark', text: 'Dark' }], LOOK.get())}</div>`, false);
   const go = { new: newBin, move: moveBins, empty: emptyBin, edit: editBin, sheets: sheetsHome, requests: requestsHome, run: runHome };
   document.querySelectorAll('[data-go]').forEach(b => { b.onclick = () => go[b.dataset.go](); });
+  document.querySelectorAll('[name=look]').forEach(r => { r.onchange = () => LOOK.set(r.value); });
   waitingRequests(); backupDue();
   wireFold('latest', 'recent', LATEST, () => { $('#recent').innerHTML = '<p class="muted">Loading…</p>'; latestChanges(at); });
 }
@@ -2844,7 +2846,7 @@ async function keepCopy() {
     const html = await fetch(`${location.pathname}?keep=${Date.now()}`, { cache: 'no-store' });
     const copy = html.clone();
     if (!html.ok || !(await html.text()).includes(`js/app.js?v=${VERSION}"`)) return;   // a newer version is already out
-    await c.addAll([...['css/app.css', 'js/config.js', 'js/app.js', 'js/api.js', 'js/photos.js'].map(f => `${f}?v=${VERSION}`), 'logo.png?v=1', 'mark.png?v=1', 'icon.png?v=2']);
+    await c.addAll([...['css/app.css', 'js/look.js', 'js/config.js', 'js/app.js', 'js/api.js', 'js/photos.js'].map(f => `${f}?v=${VERSION}`), 'logo.png?v=1', 'mark.png?v=1', 'icon.png?v=2']);
     await c.put(page, copy);   // last: this marks the copy as complete
   }
   // the test and live apps are on the same site, so each only clears its own old copies (names without test or live are from before 0017)
