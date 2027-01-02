@@ -1,6 +1,6 @@
-import { supabaseApi } from './api.js?v=61';   // raise v here, on the next line and in index.html with every update
-import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=61';
-import { writeXlsx, readXlsx, fromSerial } from './excel.js?v=61';
+import { supabaseApi } from './api.js?v=62';   // raise v here, on the next line and in index.html with every update
+import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=62';
+import { writeXlsx, readXlsx, fromSerial } from './excel.js?v=62';
 
 const cfg = window.BSM_CONFIG;
 const $ = (s, el = document) => el.querySelector(s);
@@ -2516,7 +2516,7 @@ function askWritten({ r, b, no }, here) {
 }
 const didText = ({ ans: a, b }) => (a.do === 'change' ? `${subOf(a.subcategory_id)?.name}, packed ${showDate(a.packed_on)}${a.first_out ? ', First Out' : ''}${a.labels?.length ? `, ${a.labels.join(', ')}` : ''}` : a.do === 'empty' ? 'Empty'
   : a.fate === 'moved' ? `Now in ${siteName(a.to)}` : a.fate === 'Empty' ? 'Emptied' : a.fate === 'Disposed' ? 'Thrown out' : a.do === 'missing' ? 'Not found' : a.do === 'skip' ? 'Left out' : `Here${b?.status === 'Active' ? `, ${holds(b)}` : ''}`);
-const listPaper = l => paperLine({ ...l, read_as: { ...l.read_as, words: l.read_as.words || (l.read_as.part === 'found' ? '' : `${l.read_as.bin}, nothing written`) } }, l.read_as.part === 'found' ? 'at the bottom' : undefined);
+const listPaper = l => paperLine({ ...l, read_as: { ...l.read_as, words: l.read_as.words || (l.read_as.part === 'found' ? '' : `${l.read_as.bin}: ${({ right: 'Right is ticked', empty: 'Empty is ticked', away: 'Not here is ticked', none: 'no box is ticked' })[l.read_as.mark] || 'the mark isn\'t clear'}`) } }, l.read_as.part === 'found' ? 'at the bottom' : undefined);
 
 const cameHere = new Map();   // ticked newcomers, by list, until it is saved
 async function countList(id, note = '') {
