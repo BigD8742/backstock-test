@@ -270,3 +270,17 @@ td:has(.inrow), td:has(.inrow) ~ td { vertical-align: middle; }
 .events em:not(.going) { display: inline-block; margin: 4px 6px 0 0; padding: 2px 10px; border-radius: 99px; font-style: normal; font-size: 14px; font-weight: 700; background: var(--chip); }
 .events .sale em:not(.going), .events em.sale { background: var(--ask-bg); color: var(--ask); } .events .clear em:not(.going), .events em.clear { background: var(--bad-bg); color: var(--bad); } .events .buy em:not(.going), .events em.buy { background: var(--good-bg); color: var(--good); }
 .events h2 { margin-top: 0; } .events .over b { color: var(--muted); } #eventbins small { margin-top: 6px; } #clothes ul.list + .go, #clothes ul.list + p { margin-top: 14px; } .said { white-space: pre-line; overflow-wrap: anywhere; }
+
+/* A printed bin list to count from. Row heights are fixed on paper, so 22 bins always fit on a page */
+.listtop { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px 12px; } .listtop h1 { font: 700 20px/1.2 var(--serif); margin: 0; }
+.binlist { margin: 18px 0 34px; } .binlist p { margin: 6px 0; font-size: 15px; } .binlist p span { display: inline-block; margin-left: 14px; }
+.fill { display: inline-block; width: 74px; height: 1em; border-bottom: 1px solid var(--ink); }
+.binlist table { table-layout: fixed; min-width: 620px; } .binlist td { height: 36px; vertical-align: middle; } .binlist td small { font-size: 11px; }
+.bares { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 12px 0; } .bares span { display: flex; align-items: center; gap: 8px; font-size: 18px; }
+#sums { margin-bottom: 16px; } #sums span { flex: 1; }
+@media print {
+  .binlist { margin: 0; break-after: page; break-inside: avoid; } .binlist:last-child { break-after: auto; }
+  .binlist p { margin: 4pt 0; font-size: 10pt; } .listtop h1 { font-size: 15pt; } .listtop b { font-size: 12pt; }
+  .binlist table { min-width: 0; font-size: 9pt; line-height: 1.1; } .binlist td { height: 21pt; padding: 1pt 4pt; } .binlist th { font-size: 8pt; padding: 2pt 4pt; } .binlist td small { font-size: 7pt; } .binlist td b { font-size: 12pt; }
+  .binlist .tick, .bares .tick { width: 13pt; height: 13pt; } .bares { gap: 12pt; } .bares span { font-size: 14pt; }
+}

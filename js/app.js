@@ -1,6 +1,6 @@
-import { supabaseApi } from './api.js?v=60';   // raise v here, on the next line and in index.html with every update
-import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=60';
-import { writeXlsx, readXlsx, fromSerial } from './excel.js?v=60';
+import { supabaseApi } from './api.js?v=61';   // raise v here, on the next line and in index.html with every update
+import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=61';
+import { writeXlsx, readXlsx, fromSerial } from './excel.js?v=61';
 
 const cfg = window.BSM_CONFIG;
 const $ = (s, el = document) => el.querySelector(s);
@@ -512,17 +512,20 @@ async function sheetsHome(note = '') {
   try {
     const all = await api.read('scan_batches_now', 'status=neq.discarded&order=added_at.desc&limit=30');
     if (at !== screenNo) return;
+    const ofList = canList() ? await api.read('count_lists_now', 'closed_at=is.null&order=id') : [], listOf = b => ofList.find(l => String(l.batch_id) === String(b.id));
+    if (at !== screenNo) return;
     const open = all.filter(b => b.status === 'open'), saved = all.filter(b => b.status === 'saved').slice(0, 5);
     const unread = lists.reader && open.length ? await api.read('scan_pages_now', `batch_id=in.(${open.map(b => b.id).join(',')})&status=in.(reading,failed)`) : [];
     if (at !== screenNo) return;
     const day = t => showDate(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(t)));
     const left = b => unread.filter(p => String(p.batch_id) === String(b.id));
-    $('#waiting').innerHTML = `${open.length ? `<div class="rows">${open.map(b => `<button data-sheet="${b.id}">${icon('sheet')}<span><b>${
+    $('#waiting').innerHTML = `${open.length ? `<div class="rows">${open.map(b => listOf(b) ? `<button data-oflist="${listOf(b).id}">${icon('checklist')}<span><b>List ${listOf(b).id}, ${esc(siteName(listOf(b).location_code))}</b><small>${pagesIn(listOf(b))}</small></span></button>` : `<button data-sheet="${b.id}">${icon('sheet')}<span><b>${
         !left(b).length ? 'Waiting to be checked' : left(b).some(p => p.being_read) ? 'Being read' : `${plural(left(b).length, 'page')} not read yet`}</b>
         <small>${b.lines} lines, ${b.pages} page${Number(b.pages) === 1 ? '' : 's'} · added ${day(b.added_at)} by ${esc(b.added_by)}</small></span></button>`).join('')}</div>` : '<p class="note good">No sheets waiting.</p>'}
       ${saved.length ? foldBar('savedbar', 'Saved', 'savedlist') : ''}`;
     if (saved.length) wireFold('savedbar', 'savedlist', SAVED, () => { $('#savedlist').innerHTML = `<ul class="list">${saved.map(b => `<li>${icon('sheet')}<span>${b.saved} change${Number(b.saved) === 1 ? '' : 's'}<small>from ${b.lines} lines</small></span><small>${day(b.closed_at)}<br>${esc(b.closed_by)}</small></li>`).join('')}</ul>`; });
     document.querySelectorAll('[data-sheet]').forEach(b => { b.onclick = () => openSheet(Number(b.dataset.sheet)); });
+    document.querySelectorAll('[data-oflist]').forEach(b => { b.onclick = () => countList(Number(b.dataset.oflist)); });
   } catch (e) { if (at === screenNo || e.signedOut) showProblem(e, $('#waiting')); }
 }
 
@@ -722,15 +725,21 @@ async function readPages(ids) {
 async function readingPages(batch, begin = false) {
   const at = start('Reading the sheet', '<div id="pages"><p class="muted">Loading…</p></div><div id="problem"></div>');
   setBack(sheetsHome);
+  const mine = new Set(); let list = null;
   const look = async () => {
     const pages = await api.read('scan_pages_now', `batch_id=eq.${batch}&order=page_no`);
     if (at !== screenNo) return;
-    if (!pages.length) return sheetsHome();
+    // a page of a printed list goes to its own list as soon as it is read
+    const left = [...mine].filter(id => !pages.some(p => p.id === id));
+    if (canList() && left.length && !list) list = (await api.read('scan_pages_now', `id=in.(${left.join(',')})`)).find(p => p.list_id)?.list_id || null;
+    if (at !== screenNo) return;
+    pages.forEach(p => mine.add(p.id));
+    if (!pages.length) return list ? countList(list) : sheetsHome();
     if (begin) { begin = false; readPages(pages.filter(p => p.status === 'reading' && !p.being_read).map(p => p.id)); }
     if (pages.every(p => p.status === 'to_review')) return openSheet(batch);
     const busyNow = p => p.status !== 'to_review' && (p.being_read || asking.has(p.id)), working = pages.some(busyNow);
     const says = p => p.status === 'to_review' ? 'Read' : p.being_read ? 'Reading…' : asking.has(p.id) ? 'Next in line…' : refused.get(p.id) || p.problem || 'Not read yet';
-    $('#pages').innerHTML = `${working ? '<p class="note warn" role="status">Reading takes about a minute a page. Keep the app open until every page has started. After that you can put the phone away: the sheet waits under Paper sheets.</p>'
+    $('#pages').innerHTML = `${list ? `<p class="note good">${plural(left.length, 'page')} in, on list ${list}.</p>` : ''}${working ? '<p class="note warn" role="status">Reading takes about a minute a page. Keep the app open until every page has started. After that you can put the phone away: the sheet waits under Paper sheets.</p>'
         : '<p class="note warn" role="status">Some pages still need to be read. Try them again, or remove them.</p>'}
       ${pages.map(p => `<section class="card pagecard"><b>Page ${p.page_no}</b><p>${esc(says(p))}</p>${p.status === 'to_review' || busyNow(p) ? ''
         : `<button type="button" class="go" data-read="${p.id}">Read this page</button>`}${busyNow(p) || (working && p.status === 'to_review') ? '' : `<button type="button" class="soft" data-drop="${p.id}">Remove this page</button>`}</section>`).join('')}`;
@@ -952,7 +961,7 @@ async function openSheet(id, note = '') {
 }
 
 // The line itself, cut out of the photo, above what was read. Slide it sideways; tap it for the whole page.
-const paperLine = l => `<div class="strip"><small>Page ${l.page_no}, line ${l.read_as.number || l.line_no} says</small>${l.crop
+const paperLine = (l, where = `line ${l.read_as.number || l.line_no}`) => `<div class="strip"><small>Page ${l.page_no}, ${where} says</small>${l.crop
   ? `<button type="button" class="cut" data-folder="${esc(l.file_path)}" data-top="${l.crop.top}" data-bottom="${l.crop.bottom}" aria-label="See the whole page"></button>` : ''}${esc(l.read_as.words || 'Nothing readable')}</div>`;
 const pictures = new Map();   // photos already fetched, so each is fetched once
 function photoOf(folder) {
@@ -2165,7 +2174,8 @@ async function countHome() {
     ${lists.sheets ? `<div class="rows top"><button id="paper">${icon('camera')}<span><b>Paper sheets</b><small>${lists.reader ? 'Take a photo, check it and save it' : 'Check a written sheet and save it'}</small></span></button></div>` : ''}
     <div id="problem"></div><div id="spots"><p class="muted">Loading…</p></div>
     ${canBars() ? `<h2>On the sales floor</h2><div class="rows"><button id="tobars">${icon('bars')}<span><b>Bar count</b><small>The bars hanging on the floor, on the 1st and 15th</small>${stored(BARS()) ? '<em class="going">Not finished</em>' : ''}</span></button></div><h2>On paper</h2>` : ''}
-    <div class="rows one"><button id="blank">${icon('sheet')}<span><b>Print blank sheets</b><small>To count on paper</small></span></button></div>`, false);
+    <div class="rows${canList() ? '' : ' one'}">${canList() ? `<button id="tolists">${icon('checklist')}<span><b>Count from a list</b><small>Print a place's bins and tick them</small></span></button>` : ''}<button id="blank">${icon('sheet')}<span><b>Print blank sheets</b><small>To count on paper</small></span></button></div>`, false);
+  if ($('#tolists')) $('#tolists').onclick = () => listsHome();
   if ($('#paper')) $('#paper').onclick = () => sheetsHome();
   if ($('#tobars')) $('#tobars').onclick = () => barCount();
   $('#blank').onclick = () => blankSheets(countHome);
@@ -2363,6 +2373,261 @@ async function countResult(c, back = countHome) {
     c.missing_empty?.length ? `<h2>Empty bins not found</h2><div class="ticks">${c.missing_empty.map(n => `<span><i class="tick"></i><b>${esc(n)}</b></span>`).join('')}</div>` : ''}`;
   $('#print').disabled = false;
   $('#print').onclick = () => print();
+}
+
+// ---------------------------------------------------------------- counting from a printed list (owner, 2027-01-01)
+// The app prints a place's bins, staff tick them on paper, and the scanned pages come back to the same list.
+// A tick here means "here and right", not "already in the app" as on the wall sheets. No mark is never taken as an answer.
+const canList = () => lists.setup >= 22;
+const pagesIn = l => `${l.pages_in.length} of ${plural(l.pages, 'page')} in`;
+
+async function listsHome() {
+  section = 'count';
+  const at = start('Count from a list', '<p class="muted">Print a place\'s bins, tick them on paper, then take photos of the pages.</p><div id="spots"><p class="muted">Loading…</p></div><div id="problem"></div>');
+  setBack(countHome);
+  try {
+    const [open, bins] = await Promise.all([api.read('count_lists_now', 'closed_at=is.null&order=id'), api.read('bins_now', 'order=bin_no')]);
+    if (at !== screenNo) return;
+    $('#spots').innerHTML = `<div class="rows">${binPlaces().map(p => {
+      const l = open.find(x => x.location_code === p.code), here = bins.filter(b => b.location_code === p.code && b.status !== 'Disposed'), bare = here.filter(b => b.status === 'Empty').length;
+      return `<button data-list="${p.code}">${placeIcon(p.code)}<span><b>${esc(p.name)}</b><small>${l ? `List ${l.id}, printed ${storeDate(l.printed_at)} · ${pagesIn(l)}`
+        : here.length ? `${plural(here.length, 'bin')}, ${plural(Math.ceil((here.length - bare) / 22) + Math.ceil(bare / 60), 'page')}` : 'No bins here in the app'}</small>${l ? '<em class="going">In progress</em>' : ''}</span></button>`;
+    }).join('')}</div>`;
+    document.querySelectorAll('[data-list]').forEach(b => { b.onclick = () => { const l = open.find(x => x.location_code === b.dataset.list); if (l) countList(l.id); else newList(b.dataset.list); }; });
+  } catch (e) { if (at === screenNo || e.signedOut) showProblem(e, $('#spots')); }
+}
+
+function newList(place) {
+  const at = start('New bin list', `<p><b>${esc(siteName(place))}</b></p><div class="card"><b>How it works</b><ul class="tips"><li>Print the list on the day you count.</li><li>Tick one box for each bin: Right, Empty or Not here.</li>
+    <li>If a date or kind is wrong, write the right one on the line.</li><li>A few dates are left blank. Fill them in from the label on the bin.</li><li>Take a photo of every page. Nothing is saved before you have checked it here.</li></ul></div>
+    <div id="problem"></div><button class="go" id="make">Make the list</button>`);
+  setBack(listsHome);
+  $('#make').onclick = ev => busy(ev.currentTarget, async () => { const id = await api.run('print_count_list', { p_location: place }); if (at === screenNo) printList(id); });
+}
+
+async function printList(id) {
+  const at = start('Print the list', `<div class="noprint"><p class="muted">Leave the size at 100%. Every page has the list number, so the app knows which bins are on it.</p><button class="go" id="print" disabled>Print</button>${button('on', 'Go to this list')}</div><div id="paper"><p class="muted">Loading…</p></div>`);
+  setBack(() => countList(id));
+  $('#on').onclick = () => countList(id);
+  let list, rows;
+  try { [[list], rows] = await Promise.all([api.read('count_lists_now', `id=eq.${id}`), api.read('count_list_lines_now', `list_id=eq.${id}&order=page_no,line_no`)]); }
+  catch (e) { if (at === screenNo || e.signedOut) showProblem(e, $('#paper')); return; }
+  if (at !== screenNo) return;
+  const box = '<i class="tick"></i>', printed = storeDate(list.printed_at);
+  const kind = r => `${r.first_out ? '⭐ First Out, ' : ''}${esc(r.subcategory)} · ${esc(r.label_color || '')}${r.labels?.length ? ` · ${r.labels.map(esc).join(', ')}` : ''}`;
+  $('#paper').innerHTML = Array.from({ length: list.pages }, (_, i) => {
+    const mine = rows.filter(r => r.page_no === i + 1), bare = mine[0]?.bare;
+    return `<section class="binlist"><div class="listtop"><h1>${bare ? 'Empty bins' : 'Bin list'}: ${esc(siteName(list.location_code))}</h1><b>List ${list.id} · page ${i + 1} of ${list.pages}</b></div>
+      <p>Printed ${printed}${cfg.env === 'live' ? '' : ' · TEST DATA'} <span>Counted on <i class="fill"></i></span> <span>Initials <i class="fill"></i></span></p>
+      ${bare ? `<p>Tick each empty bin that is here. If one has items in it, leave its box blank and write it at the bottom.</p><div class="bares">${mine.map(r => `<span>${box}<b>${esc(r.bin_no)}</b></span>`).join('')}</div>`
+        : `<div class="scroll"><table><colgroup>${[4, 7, 8, 28, 12, 8, 8, 25].map(w => `<col style="width:${w}%">`).join('')}</colgroup><thead><tr>${['', 'Right', 'Bin', 'Kind', 'Packed', 'Empty', 'Not here', 'Write changes here'].map(t => `<th>${t}</th>`).join('')}</tr></thead><tbody>${mine.map(r =>
+          `<tr><td><small>${r.line_no}</small></td><td>${box}</td><td><b>${esc(r.bin_no)}</b></td><td>${kind(r)}</td><td>${r.no_date ? '<i class="fill"></i>' : showDate(r.packed_on)}</td><td>${box}</td><td>${box}</td><td></td></tr>`).join('')}</tbody></table></div>`}
+      <p class="also"><b>Here, but not on this list</b></p><div class="scroll"><table><colgroup>${[12, 46, 30, 12].map(w => `<col style="width:${w}%">`).join('')}</colgroup><thead><tr><th>Bin</th><th>Kind</th><th>Date packed</th><th>Empty</th></tr></thead><tbody>${`<tr><td></td><td></td><td></td><td>${box}</td></tr>`.repeat(3)}</tbody></table></div></section>`;
+  }).join('');
+  $('#print').disabled = false;
+  $('#print').onclick = () => print();
+}
+
+async function loadList(id) {
+  const [[list], printed, bins] = await Promise.all([api.read('count_lists_now', `id=eq.${id}`), api.read('count_list_lines_now', `list_id=eq.${id}&order=page_no,line_no`), api.read('bins_now', 'order=bin_no')]);
+  const [scans, counts] = await Promise.all([list.batch_id ? api.read('scan_lines_now', `batch_id=eq.${list.batch_id}&order=page_no,line_no`) : [],
+    api.read('count_sessions', `location_code=eq.${list.location_code}&cancelled=is.false&order=id.desc&limit=5`)]);
+  return { list, printed, bins, scans, phone: counts.some(c => !c.finished_at) };
+}
+
+// What each line of the scanned pages comes to. Each row gets an answer (ans) or a question (ask). Empty bins without a tick
+// are asked about together (bare). An answer given before counts only as long as the bin hasn't changed since (last).
+function judgeList({ list, printed, bins, scans }) {
+  const now = new Map(bins.map(b => [b.bin_no, b])), onList = new Map(printed.map(p => [p.bin_no, p])), here = b => b.location_code === list.location_code;
+  const rows = scans.map(l => {
+    const a = l.corrected || {}, r = { ...l.read_as, ...(l.read_as.part === 'found' && a.pick ? { bin: a.pick, unsure: (l.read_as.unsure || []).filter(u => u !== 'bin') } : {}) }, no = a.bin || r.bin;
+    return { l, r, a, no, b: now.get(no), p: r.part === 'found' ? null : onList.get(no) };
+  });
+  const written = new Set();
+  for (const x of rows.filter(x => x.r.part === 'found')) {
+    if (x.a.do) { x.ans = x.a; x.given = true; } else x.ask = askWritten(x, here);
+    if (x.ans?.do === 'skip' || !x.no || x.ask?.number) continue;
+    if (written.has(x.no)) { x.ask = null; x.given = false; x.ans = { do: 'skip' }; }
+    written.add(x.no);
+  }
+  for (const x of rows.filter(x => x.p)) {
+    const { r, a, b, p, no } = x, set = (what, more) => { x.ans = { do: what, bin: no, last: p.last_now, ...more }; };
+    if (written.has(no)) { x.ans = { do: 'skip' }; x.covered = true; continue; }        // written in at the bottom: that line says more
+    if (a.do && a.last === p.last_now) { x.ans = a; x.given = true; continue; }
+    const gone = b.status === 'Disposed' || !here(b);
+    if (p.bare) {
+      if (r.mark === 'right' && b.status === 'Empty') set('right');
+      else if (r.mark === 'right') x.ask = askLine(x, 'changed', list);
+      else if (gone || b.status !== 'Empty') set('missing');                            // the app already knows it isn't an empty bin here
+      else x.bare = true;
+      continue;
+    }
+    const full = b.status === 'Active', gives = (r.dates || []).length + (r.subs || []).length + (r.labels || []).length + (r.first_out ? 1 : 0);
+    const other = /[a-z]{2,}/i.test(r.words || '') && !(r.subs || []).length && !(r.labels || []).length && !r.first_out;
+    const differs = (r.dates || []).some(d => d !== b.packed_on) || (r.subs || []).some(s => s !== b.subcategory_id) || (r.labels || []).some(t => !(b.labels || []).includes(knownLabel(t))) || (r.first_out && !b.first_out) || other;
+    const moved = p.last_now > p.last_event && !(full && here(b) && b.packed_on === p.packed_on && b.subcategory_id === p.subcategory_id && !!b.first_out === !!p.first_out && `${b.labels || ''}` === `${p.labels || ''}`);
+    if (r.mark === 'away') { if (gone || !full) set('missing'); else x.ask = askLine(x, 'away', list); }
+    else if (r.mark === 'empty') { if (b.status === 'Empty') set('empty'); else x.ask = askLine(x, 'empty', list); }
+    else if (moved) { if (r.mark === 'none' && !r.words && (gone || !full)) set('missing'); else x.ask = askLine(x, 'changed', list); }
+    else if (r.mark === 'unclear') x.ask = askLine(x, 'unclear', list);
+    else if (differs) x.ask = askLine(x, 'change', list);
+    else if (r.mark !== 'right') x.ask = askLine(x, r.mark === 'unread' ? 'unread' : 'none', list);
+    else if (p.no_date && !gives) x.ask = askLine(x, 'nodate', list);
+    else set('right');
+  }
+  const seen = new Set(rows.map(x => x.no));
+  return { rows, asks: rows.filter(x => x.ask), bare: rows.filter(x => x.bare),
+    newcomers: bins.filter(b => b.status !== 'Disposed' && here(b) && !onList.has(b.bin_no) && !seen.has(b.bin_no)) };
+}
+const holds = b => `${b.subcategory}, packed ${showDate(b.packed_on)}`;
+const appSays = b => (!b ? 'It is new to the app.' : b.status === 'Disposed' ? 'The app says it was thrown out.' : `The app has it ${b.status === 'Empty' ? 'empty' : `with ${holds(b)}`}, in ${b.location || 'no location'}.`);
+// What the paper says, as full details: what it doesn't mention stays as the app has it
+const asWritten = (b, r, date, sub) => ({ subcategory_id: sub, label_color: (sub !== b?.subcategory_id && subOf(sub)?.usual_color) || b?.label_color || subOf(sub)?.usual_color, packed_on: date,
+  first_out: !!b?.first_out || !!r.first_out, labels: [...new Set([...(b?.labels || []), ...(r.labels || []).map(knownLabel).filter(Boolean)])], notes: b?.notes || null });
+const mixes = (dates, subs) => dates.filter(d => d && d <= today()).flatMap(d => subs.filter(s => subOf(s)).map(s => [d, s])).slice(0, 4);
+
+function askLine({ r, b, p, no }, kind, list) {
+  const full = b.status === 'Active', give = (text, what, more = {}) => ({ text, ans: { do: what, bin: no, last: p.last_now, ...more } }), form = { text: 'Something else', form: true };
+  const right = give('It is here, as the app says', 'right'), bare = give('It is here, but empty', 'empty', { news: true }), lost = give('It is not here', 'missing');
+  if (kind === 'away') return { kind, text: `The paper says bin ${no} is not here. Do you know where it is?`, options: [give('No, list it as missing', 'missing'),
+    ...binPlaces().filter(l => l.code !== list.location_code).map(l => give(`It is in ${l.name}`, 'missing', { fate: 'moved', to: l.code })), give('It was emptied', 'missing', { fate: 'Empty' }), give('The bin was thrown out', 'missing', { fate: 'Disposed' }), { ...right, text: 'It is here after all' }] };
+  if (kind === 'empty') return { kind: 'change', text: `The paper says bin ${no} is empty. ${appSays(b)} Is it empty?`, options: [{ ...bare, text: 'Yes, it is empty' }, ...(full ? [{ ...right, text: 'No, it is full, as the app says' }] : []), form] };
+  if (kind === 'changed') return { kind: 'change', text: `Bin ${no} was changed in the app after this list was printed. ${appSays(b)} What did you find?`,
+    options: [...(b.status !== 'Disposed' ? [{ ...right, text: full ? 'It is here, as the app says now' : 'It is here, and empty' }] : []), ...(full ? [bare] : []), lost, form] };
+  if (kind === 'change') {
+    const opts = mixes(r.dates?.length ? r.dates : [b.packed_on], r.subs?.length ? r.subs : [b.subcategory_id]).map(([d, s]) => {
+      const v = asWritten(b, r, d, s), news = [s !== b.subcategory_id && subOf(s).name, d !== b.packed_on && `packed ${showDate(d)}`, v.first_out && !b.first_out && 'First Out', ...v.labels.filter(t => !(b.labels || []).includes(t))].filter(Boolean);
+      return news.length ? give(`Change it: ${news.join(', ')}`, 'change', v) : null; }).filter(Boolean);
+    return { kind, text: `Something is written for bin ${no}. ${appSays(b)} What is right?`, options: [...opts, { ...right, text: 'The app is right' }, form] };
+  }
+  // the blank date is there to show that the label was read, so the app doesn't give its own date away
+  if (kind === 'nodate') return { kind: 'none', text: `Bin ${no} is ticked Right, but its blank date was not filled in. What date is on the label?`, options: [{ text: 'Enter what the label says', form: true }, { ...right, text: 'Nobody looked. Count it anyway' }] };
+  return { kind: 'none', text: `${{ none: `No box is ticked for bin ${no}.`, unclear: `It isn't clear which box is ticked for bin ${no}.`, unread: `The photo doesn't show the line of bin ${no} clearly.` }[kind]} ${appSays(b)} What did you find?`, options: [right, bare, lost, form] };
+}
+function askWritten({ r, b, no }, here) {
+  const skip = { text: 'Leave it out', ans: { do: 'skip' } }, form = { text: 'Something else', form: true }, doubt = k => (r.unsure || []).includes(k);
+  if (!/^\d{3,4}$/.test(no || '') || doubt('bin')) return { kind: 'written', number: true, text: 'A bin is written in at the bottom. Which number is it?', options: [...new Set([r.bin, ...(r.bin_options || [])])].filter(Boolean).map(n => ({ text: n, ans: { pick: n } })).concat({ text: 'Another number', form: true }, skip) };
+  const give = (text, what, more) => ({ text, ans: { do: what, bin: no, ...more } }), same = (d, s) => b?.status === 'Active' && b.packed_on === d && b.subcategory_id === s;
+  const old = b?.status === 'Active', says = r.empty ? [] : mixes(r.date_options?.length ? r.date_options : [r.date], r.sub_options?.length ? r.sub_options : [r.subcategory_id]);
+  return { kind: 'written', text: `Bin ${no} is written in at the bottom. ${appSays(b)} What is right?`, options: [
+    ...(r.empty ? [give('It is here, and empty', 'empty', { news: old || !b })] : []),
+    ...says.map(([d, s]) => (same(d, s) ? give(`Count it here: ${holds(b)}`, 'right') : give(`Count it here: ${subOf(s).name}, packed ${showDate(d)}`, 'change', asWritten(b?.subcategory_id === s && old ? b : null, r, d, s)))),
+    ...(old && !says.some(([d, s]) => same(d, s)) ? [give(here(b) ? 'The app is right' : 'The app is right, but it is here now', 'right')] : []), form, skip] };
+}
+const didText = ({ ans: a, b }) => (a.do === 'change' ? `${subOf(a.subcategory_id)?.name}, packed ${showDate(a.packed_on)}${a.first_out ? ', First Out' : ''}${a.labels?.length ? `, ${a.labels.join(', ')}` : ''}` : a.do === 'empty' ? 'Empty'
+  : a.fate === 'moved' ? `Now in ${siteName(a.to)}` : a.fate === 'Empty' ? 'Emptied' : a.fate === 'Disposed' ? 'Thrown out' : a.do === 'missing' ? 'Not found' : a.do === 'skip' ? 'Left out' : `Here${b?.status === 'Active' ? `, ${holds(b)}` : ''}`);
+const listPaper = l => paperLine({ ...l, read_as: { ...l.read_as, words: l.read_as.words || (l.read_as.part === 'found' ? '' : `${l.read_as.bin}, nothing written`) } }, l.read_as.part === 'found' ? 'at the bottom' : undefined);
+
+const cameHere = new Map();   // ticked newcomers, by list, until it is saved
+async function countList(id, note = '') {
+  section = 'count';
+  const at = start(`List ${id}`, '<p class="muted">Loading…</p>');
+  setBack(listsHome);
+  let data;
+  try { data = await loadList(id); } catch (e) { if (at === screenNo || e.signedOut) showProblem(e, main); return; }
+  if (at !== screenNo) return;
+  const { list } = data;
+  if (list.closed_at) { main.innerHTML = `${note}<p class="note">List ${id} was ${list.count_session_id ? 'saved' : 'closed'} by ${esc(list.closed_by)} on ${storeDate(list.closed_at)}.</p>${button('on', 'Back to Count')}`; $('#on').onclick = () => countHome(); return; }
+  const j = judgeList(data), left = Array.from({ length: list.pages }, (_, i) => i + 1).filter(n => !list.pages_in.includes(n)), todo = j.asks.length + j.bare.length, done = !left.length && !todo;
+  const has = k => j.asks.filter(x => x.ask.kind === k).length, say = (t, n) => (n ? `<li><span>${t}</span><b>${n}</b></li>` : '');
+  const ticked = cameHere.get(id) || cameHere.set(id, new Set()).get(id), fine = j.rows.filter(x => x.ans?.do === 'right'), changes = j.rows.filter(x => x.ans && !x.covered && (x.ans.do === 'change' || x.ans.do === 'empty' || x.ans.fate)), lost = j.rows.filter(x => x.ans?.do === 'missing' && !x.ans.fate && x.b?.location_code === list.location_code);
+  const given = j.rows.filter(x => x.given);
+  const one = x => `<li><span><b>${esc(x.no || '?')}</b> ${esc(didText(x))}</span>${x.given ? `<button data-again="${x.l.id}">Fix</button>` : ''}</li>`;
+  main.innerHTML = `${note}<p class="muted">${esc(siteName(list.location_code))} · ${plural(Number(list.bins), 'bin')} · printed ${storeDate(list.printed_at)} by ${esc(list.printed_by)}</p>
+    ${!left.length ? '<p class="note good">Every page is in.</p>' : `<p class="note warn">${list.pages_in.length ? `Page${left.length === 1 ? '' : 's'} ${left.join(', ')} of ${list.pages} ${left.length === 1 ? "isn't" : "aren't"} in yet.` : `No pages are in yet. The list has ${plural(list.pages, 'page')}.`}</p>`}
+    ${data.phone ? '<p class="note">A count on the phone is also open for this place. Both are saved together.</p>' : ''}
+    ${j.rows.length ? `<ul class="list" id="sums">${say('Right', fine.length)}${say('Changes to check', has('change'))}${say('Written in at the bottom', has('written'))}${say('Marked not here', has('away'))}${say('No clear mark', has('none'))}${say('Empty bins without a tick', j.bare.length)}${say('Questions answered', given.length)}</ul>` : ''}
+    ${todo ? `<button class="go" id="check">Check ${plural(todo, 'bin')}</button><p class="muted">Nothing is saved yet.</p>` : ''}
+    ${left.length || todo ? '' : `${changes.length ? `<h2>Will be changed (${changes.length})</h2><ul class="list">${changes.map(one).join('')}</ul>` : ''}
+      ${lost.length ? `<h2>Not found (${lost.length})</h2><p class="muted">They stay in the app as they are, and are listed as missing on this count.</p><ul class="list">${lost.map(one).join('')}</ul>` : ''}
+      ${j.newcomers.length ? `<h2>Came here after the list was printed</h2><p class="muted">Tick the ones that are here. The others are listed as missing.</p><div class="ticks">${j.newcomers.map(b => `<button type="button" aria-pressed="${ticked.has(b.bin_no)}" data-came="${esc(b.bin_no)}"><i class="tick"></i><b>${esc(b.bin_no)}</b></button>`).join('')}</div>` : ''}`}
+    <div id="problem"></div>${done ? '<button class="go" id="save">Save the count</button>' : ''}
+    ${left.length && lists.reader ? button('photo', 'Add photos of the pages', todo ? 'plain' : 'go') : ''}
+    ${given.length && !done ? `<h2>Answered</h2><ul class="list">${given.map(one).join('')}</ul>` : ''}
+    ${!left.length && lists.reader ? button('photo', 'Take a page again') : ''}${button('reprint', 'Print it again')}${button('close', 'Close without saving')}`;
+  if ($('#photo')) $('#photo').onclick = () => keptPages().then(all => { if (at === screenNo) photoPages(all.map(p => showPage({ ...p, kept: true }))); });
+  $('#reprint').onclick = () => printList(id);
+  if ($('#check')) $('#check').onclick = () => checkList(data);
+  document.querySelectorAll('[data-came]').forEach(b => { b.onclick = () => { const n = b.dataset.came, on = !ticked.has(n); ticked[on ? 'add' : 'delete'](n); b.setAttribute('aria-pressed', on); }; });
+  document.querySelectorAll('[data-again]').forEach(b => { b.onclick = () => busy(b, async () => {
+    const x = j.rows.find(o => String(o.l.id) === b.dataset.again); await api.run('answer_scan_line', { p_line: x.l.id, p_answer: {} }); x.l.corrected = {}; if (at === screenNo) checkList(data, x.l.id); }); });
+  $('#close').onclick = ev => { if (confirm(`Close list ${id}? Nothing from its pages will be saved.`)) busy(ev.currentTarget, async () => { await api.run('close_count_list', { p_list: id }); toast('List closed, not saved'); if (at === screenNo) listsHome(); }); };
+  if ($('#save')) $('#save').onclick = ev => {
+    const gone = lost.length + j.newcomers.filter(b => !ticked.has(b.bin_no)).length;
+    if (gone && !confirm(`Save with ${plural(gone, 'bin')} missing? They stay in the app as they are, and are listed on this count.`)) return;
+    busy(ev.currentTarget, async () => {
+      let r;
+      try { r = await api.run('save_count_list', { p_list: id, p_lines: j.rows.map(x => ({ ...x.ans, id: x.l.id })), p_also: j.newcomers.map(b => b.bin_no).filter(n => ticked.has(n)), p_counted_on: data.scans.map(l => l.read_as.counted_on).find(Boolean) || null }); }
+      catch (e) { if (e.offline || e.signedOut || at !== screenNo) throw e; return countList(id, problem(e.message)); }   // something changed meanwhile: look again
+      cameHere.delete(id); toast('Count saved');
+      const [c] = await api.read('count_sessions', `id=eq.${r.count}`);
+      if (at === screenNo) countResult(c);
+    });
+  };
+}
+
+// The questions, one bin at a time. Each answer is kept online at once, so anyone can carry on later.
+function checkList(data, first, skipped = new Set()) {
+  const id = data.list.id, j = judgeList(data), rest = j.asks.filter(x => !skipped.has(x.l.id)), x = rest.find(o => o.l.id === first) || rest[0];
+  const keep = (l, v) => api.run('answer_scan_line', { p_line: l.id, p_answer: v }).then(() => { l.corrected = v; });
+  if (!x && j.bare.length && !skipped.has('bare')) {
+    const here = new Set(), at = start('Empty bins', `<p><b>${j.bare.length === 1 ? 'This empty bin has' : `These ${j.bare.length} empty bins have`} no clear tick. Tap the ones that are here.</b></p><div class="ticks">${j.bare.map(o => `<button type="button" aria-pressed="false" data-here="${esc(o.no)}"><i class="tick"></i><b>${esc(o.no)}</b></button>`).join('')}</div><div id="problem"></div><button class="go" id="save"></button>${button('later', 'Later')}`);
+    const label = () => { $('#save').textContent = here.size === j.bare.length ? 'All are here' : here.size ? `${here.size} here, ${j.bare.length - here.size} not found` : `None found, ${j.bare.length} missing`; };
+    setBack(() => countList(id)); label();
+    document.querySelectorAll('[data-here]').forEach(b => { b.onclick = () => { const on = !here.has(b.dataset.here); here[on ? 'add' : 'delete'](b.dataset.here); b.setAttribute('aria-pressed', on); label(); }; });
+    $('#later').onclick = () => countList(id);
+    $('#save').onclick = ev => busy(ev.currentTarget, async () => {
+      for (let i = 0; i < j.bare.length; i += 6) await Promise.all(j.bare.slice(i, i + 6).map(o => keep(o.l, { do: here.has(o.no) ? 'right' : 'missing', bin: o.no, last: o.p.last_now })));
+      if (at === screenNo) countList(id);
+    });
+    return;
+  }
+  if (!x) return countList(id);
+  const drawnAt = Date.now(), at = start(x.no ? `Bin ${x.no}` : 'Check a bin', `<p class="muted">${plural(rest.length, 'question')} left</p>${listPaper(x.l)}<p><b>${esc(x.ask.text)}</b></p><div id="problem"></div>
+    ${x.ask.options.map((o, i) => `<button type="button" class="plain" data-pick="${i}">${esc(o.text)}</button>`).join('')}${button('later', 'Later')}`);
+  setBack(() => countList(id));
+  showCuts();
+  const next = () => checkList(data, null, skipped);
+  $('#later').onclick = () => { skipped.add(x.l.id); next(); };
+  // the next question comes in the same spot, so a double tap must not answer it
+  document.querySelectorAll('[data-pick]').forEach(b => { b.onclick = () => {
+    if (Date.now() - drawnAt < 450) return;
+    const o = x.ask.options[b.dataset.pick];
+    if (o.form) return listForm(data, x, next, () => checkList(data, x.l.id, skipped));
+    busy(b, async () => { await keep(x.l, o.ans); if (at === screenNo) next(); });
+  }; });
+}
+
+// What is really on the bin, entered by hand
+function listForm(data, x, next, back) {
+  const { r, b, p } = x, found = r.part === 'found', full = b?.status === 'Active', was = full ? b : p && !p.bare ? p : {}, blank = p?.no_date && !(r.dates || []).length;
+  const from = { ...was, subcategory_id: r.subs?.[0] || r.subcategory_id || was.subcategory_id, packed_on: r.dates?.[0] || r.date || was.packed_on };
+  if (from.subcategory_id !== was.subcategory_id) from.label_color = subOf(from.subcategory_id)?.usual_color || was.label_color;
+  const at = start(x.no ? `Bin ${x.no}` : 'Written in', `${listPaper(x.l)}${found ? binField : ''}${radios('did', 'The bin is', [{ value: 'full', text: 'Full' }, { value: 'empty', text: 'Empty' }], r.empty || r.mark === 'empty' ? 'empty' : 'full')}<div id="rest"></div><div id="problem"></div><button class="go" id="save">Use this</button>`);
+  setBack(back);
+  showCuts();
+  if (found) { $('#bin').value = x.no || ''; $('#bin').oninput = () => { $('#bin').value = $('#bin').value.replace(/\D/g, ''); }; }
+  const draw = () => {
+    if (picked('did') === 'empty') { $('#rest').innerHTML = ''; return; }
+    $('#rest').innerHTML = detailFields(from, false); wireDetails();
+    if (blank || !from.packed_on) $('#date').value = '';   // the date on the label, not today
+  };
+  document.querySelectorAll('input[name=did]').forEach(i => { i.onchange = draw; });
+  draw();
+  $('#save').onclick = ev => busy(ev.currentTarget, async () => {
+    const bin = found ? $('#bin').value : x.no, base = { bin, ...(p ? { last: p.last_now } : {}) };
+    if (!/^\d{3,4}$/.test(bin)) throw new Error('The bin number must be 3 digits.');
+    let v = { ...base, do: 'empty', news: true };
+    if (picked('did') === 'full') {
+      const d = details(bin, {}, data.list.location_code);
+      if (d.p_packed_on > today()) throw new Error('The date can\'t be in the future.');
+      v = { ...base, do: 'change', subcategory_id: d.p_subcategory_id, label_color: d.p_label_color, packed_on: d.p_packed_on, first_out: d.p_first_out, notes: d.p_notes, labels: d.p_labels || [] };
+      if (full && b.bin_no === bin && ['subcategory_id', 'label_color', 'packed_on'].every(k => v[k] === b[k]) && v.first_out === !!b.first_out && (v.notes || '') === (b.notes || '') && [...v.labels].sort().join() === [...(b.labels || [])].sort().join()) v = { ...base, do: 'right' };
+    }
+    await api.run('answer_scan_line', { p_line: x.l.id, p_answer: v }); x.l.corrected = v;
+    unsaved = null;
+    if (at === screenNo) next();
+  });
 }
 
 // ---------------------------------------------------------------- reports (read only)
