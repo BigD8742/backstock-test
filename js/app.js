@@ -1,6 +1,6 @@
-import { supabaseApi } from './api.js?v=62';   // raise v here, on the next line and in index.html with every update
-import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=62';
-import { writeXlsx, readXlsx, fromSerial } from './excel.js?v=62';
+import { supabaseApi } from './api.js?v=63';   // raise v here, on the next line and in index.html with every update
+import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=63';
+import { writeXlsx, readXlsx, fromSerial } from './excel.js?v=63';
 
 const cfg = window.BSM_CONFIG;
 const $ = (s, el = document) => el.querySelector(s);
@@ -2378,7 +2378,7 @@ async function countResult(c, back = countHome) {
 // ---------------------------------------------------------------- counting from a printed list (owner, 2027-01-01)
 // The app prints a place's bins, staff tick them on paper, and the scanned pages come back to the same list.
 // A tick here means "here and right", not "already in the app" as on the wall sheets. No mark is never taken as an answer.
-const canList = () => lists.setup >= 22;
+const canList = () => lists.setup >= 23;   // 23: a list is a count of its own
 const pagesIn = l => `${l.pages_in.length} of ${plural(l.pages, 'page')} in`;
 
 async function listsHome() {
@@ -2432,7 +2432,7 @@ async function loadList(id) {
   const [[list], printed, bins] = await Promise.all([api.read('count_lists_now', `id=eq.${id}`), api.read('count_list_lines_now', `list_id=eq.${id}&order=page_no,line_no`), api.read('bins_now', 'order=bin_no')]);
   const [scans, counts] = await Promise.all([list.batch_id ? api.read('scan_lines_now', `batch_id=eq.${list.batch_id}&order=page_no,line_no`) : [],
     api.read('count_sessions', `location_code=eq.${list.location_code}&cancelled=is.false&order=id.desc&limit=5`)]);
-  return { list, printed, bins, scans, phone: counts.some(c => !c.finished_at) };
+  return { list, printed, bins, scans, phone: counts.find(c => !c.finished_at) };
 }
 
 // What each line of the scanned pages comes to. Each row gets an answer (ans) or a question (ask). Empty bins without a tick
@@ -2535,7 +2535,7 @@ async function countList(id, note = '') {
   const one = x => `<li><span><b>${esc(x.no || '?')}</b> ${esc(didText(x))}</span>${x.given ? `<button data-again="${x.l.id}">Fix</button>` : ''}</li>`;
   main.innerHTML = `${note}<p class="muted">${esc(siteName(list.location_code))} · ${plural(Number(list.bins), 'bin')} · printed ${storeDate(list.printed_at)} by ${esc(list.printed_by)}</p>
     ${!left.length ? '<p class="note good">Every page is in.</p>' : `<p class="note warn">${list.pages_in.length ? `Page${left.length === 1 ? '' : 's'} ${left.join(', ')} of ${list.pages} ${left.length === 1 ? "isn't" : "aren't"} in yet.` : `No pages are in yet. The list has ${plural(list.pages, 'page')}.`}</p>`}
-    ${data.phone ? '<p class="note">A count on the phone is also open for this place. Both are saved together.</p>' : ''}
+    ${data.phone ? `<p class="note warn">A count on the phone, started ${showDate(data.phone.counted_on)} by ${esc(data.phone.counted_by)}, is still open here. Saving this list closes it, because the list has every bin. Changes already made to bins stay.</p>` : ''}
     ${j.rows.length ? `<ul class="list" id="sums">${say('Right', fine.length)}${say('Changes to check', has('change'))}${say('Written in at the bottom', has('written'))}${say('Marked not here', has('away'))}${say('No clear mark', has('none'))}${say('Empty bins without a tick', j.bare.length)}${say('Questions answered', given.length)}</ul>` : ''}
     ${todo ? `<button class="go" id="check">Check ${plural(todo, 'bin')}</button><p class="muted">Nothing is saved yet.</p>` : ''}
     ${left.length || todo ? '' : `${changes.length ? `<h2>Will be changed (${changes.length})</h2><ul class="list">${changes.map(one).join('')}</ul>` : ''}
