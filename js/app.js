@@ -1,6 +1,6 @@
-import { supabaseApi } from './api.js?v=63';   // raise v here, on the next line and in index.html with every update
-import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=63';
-import { writeXlsx, readXlsx, fromSerial } from './excel.js?v=63';
+import { supabaseApi } from './api.js?v=64';   // raise v here, on the next line and in index.html with every update
+import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=64';
+import { writeXlsx, readXlsx, fromSerial } from './excel.js?v=64';
 
 const cfg = window.BSM_CONFIG;
 const $ = (s, el = document) => el.querySelector(s);
@@ -2508,8 +2508,8 @@ function askWritten({ r, b, no }, here) {
   const skip = { text: 'Leave it out', ans: { do: 'skip' } }, form = { text: 'Something else', form: true }, doubt = k => (r.unsure || []).includes(k);
   if (!/^\d{3,4}$/.test(no || '') || doubt('bin')) return { kind: 'written', number: true, text: 'A bin is written in at the bottom. Which number is it?', options: [...new Set([r.bin, ...(r.bin_options || [])])].filter(Boolean).map(n => ({ text: n, ans: { pick: n } })).concat({ text: 'Another number', form: true }, skip) };
   const give = (text, what, more) => ({ text, ans: { do: what, bin: no, ...more } }), same = (d, s) => b?.status === 'Active' && b.packed_on === d && b.subcategory_id === s;
-  const old = b?.status === 'Active', says = r.empty ? [] : mixes(r.date_options?.length ? r.date_options : [r.date], r.sub_options?.length ? r.sub_options : [r.subcategory_id]);
-  return { kind: 'written', text: `Bin ${no} is written in at the bottom. ${appSays(b)} What is right?`, options: [
+  const old = b?.status === 'Active', says = mixes(r.date_options?.length ? r.date_options : [r.date], r.sub_options?.length ? r.sub_options : [r.subcategory_id]);
+  return { kind: 'written', text: `Bin ${no} is written in at the bottom${r.empty && says.length ? ', with clothing and a date, but Empty is ticked too' : ''}. ${appSays(b)} What is right?`, options: [
     ...(r.empty ? [give('It is here, and empty', 'empty', { news: old || !b })] : []),
     ...says.map(([d, s]) => (same(d, s) ? give(`Count it here: ${holds(b)}`, 'right') : give(`Count it here: ${subOf(s).name}, packed ${showDate(d)}`, 'change', asWritten(b?.subcategory_id === s && old ? b : null, r, d, s)))),
     ...(old && !says.some(([d, s]) => same(d, s)) ? [give(here(b) ? 'The app is right' : 'The app is right, but it is here now', 'right')] : []), form, skip] };
